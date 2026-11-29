@@ -34,29 +34,19 @@
 
     <section class="notice" role="note"><strong>Before you begin</strong><p>This is an educational demonstration using a historical credit-card dataset. It is not a credit score, a lending decision, or financial advice. Please use sample or fictional details, not real account information.</p></section>
 
-    <section id="assessment" class="workspace" aria-labelledby="assessment-title"><div class="section-heading"><div><p class="eyebrow">Your assessment</p><h2 id="assessment-title">Enter your details</h2><p>All amounts should use the same currency units. The oldest month is shown first.</p></div><span class="progress-text" id="progressText">Step 1 of 3</span></div>
+    <section id="assessment" class="workspace" aria-labelledby="assessment-title"><div class="section-heading"><div><p class="eyebrow">Your assessment</p><h2 id="assessment-title">Enter your details</h2><p>All amounts should use the same currency units. The oldest month is shown first.</p></div><span class="progress-text" id="progressText">Step 1 of 2</span></div>
 
-      <p class="sample-note">Want to see how it works? <button type="button" id="fillSample" class="text-button">Fill with sample data</button></p><div class="steps" aria-label="Form steps"><span class="step active" data-step-indicator="0">1 · Profile</span><span class="step" data-step-indicator="1">2 · Repayment</span><span class="step" data-step-indicator="2">3 · Bills & payments</span></div>
+      <p class="sample-note">Want to see how it works? <button type="button" id="fillSample" class="text-button">Fill with sample data</button></p><div class="steps" aria-label="Form steps"><span class="step active" data-step-indicator="0">1 · Credit limit & repayment</span><span class="step" data-step-indicator="1">2 · Bills & payments</span></div>
 
       <form id="assessmentForm" novalidate>
 
-        <section class="form-step" data-step="0" aria-labelledby="profile-title"><h3 id="profile-title">Your account profile</h3><p class="step-intro">These match the categories in the historical research dataset. They are used only to calculate this demonstration estimate.</p><div class="field-grid">
+        <section class="form-step" data-step="0" aria-labelledby="profile-title"><h3 id="profile-title">Credit limit and repayment history</h3><p class="step-intro">Enter the credit limit and repayment status for the six previous months. Month 6 is the most recent.</p><div class="field-grid">
 
           <label class="field"><span>Credit limit <small>required</small></span><input name="LIMIT_BAL" type="number" inputmode="decimal" min="1" step="any" required placeholder="e.g. 20000"><small>Maximum amount available on the card.</small></label>
 
-          <label class="field"><span>Age <small>required</small></span><input name="AGE" type="number" inputmode="numeric" min="18" max="100" step="1" required placeholder="e.g. 30"></label>
+        </div><div id="repaymentFields" class="month-grid"></div></section>
 
-          <label class="field"><span>Sex recorded in dataset</span><select name="SEX" required><option value="">Choose an option</option><option value="1">Male (dataset code 1)</option><option value="2">Female (dataset code 2)</option></select><small>Historical dataset category; it does not represent all identities.</small></label>
-
-          <label class="field"><span>Education level</span><select name="EDUCATION" required><option value="">Choose an option</option><option value="1">Graduate school</option><option value="2">University</option><option value="3">High school</option><option value="4">Other or unknown</option></select></label>
-
-          <label class="field"><span>Marital status</span><select name="MARRIAGE" required><option value="">Choose an option</option><option value="1">Married</option><option value="2">Single</option><option value="3">Other</option><option value="4">Unknown</option></select></label>
-
-        </div></section>
-
-        <section class="form-step hidden" data-step="1" aria-labelledby="repayment-title"><h3 id="repayment-title">Repayment history</h3><p class="step-intro">For each month, choose whether payment was on time or how many months it was late. Month 6 is the most recent.</p><div id="repaymentFields" class="month-grid"></div></section>
-
-        <section class="form-step hidden" data-step="2" aria-labelledby="amounts-title"><h3 id="amounts-title">Bills and payments</h3><p class="step-intro">Enter the amount billed and paid in each month. A negative bill can mean a credit balance. Payments cannot be negative.</p><div id="amountFields" class="month-grid"></div></section>
+        <section class="form-step hidden" data-step="1" aria-labelledby="amounts-title"><h3 id="amounts-title">Bills and payments</h3><p class="step-intro">Enter the amount billed and paid in each month. A negative bill can mean a credit balance. Payments cannot be negative.</p><div id="amountFields" class="month-grid"></div></section>
 
         <div class="form-actions"><button type="button" class="button subtle hidden" id="backButton">Back</button><button type="button" class="button primary" id="nextButton">Continue</button><button type="submit" class="button primary hidden" id="submitButton">See my estimate</button></div><p id="formError" class="form-error hidden" role="alert"></p>
 

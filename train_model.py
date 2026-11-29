@@ -14,14 +14,14 @@ from sklearn.tree import DecisionTreeClassifier
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score, average_precision_score, confusion_matrix, brier_score_loss
 from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import StandardScaler
 
 ROOT = Path(__file__).resolve().parent
 TARGET = 'default payment next month'
-RAW = ['LIMIT_BAL','SEX','EDUCATION','MARRIAGE','AGE'] + [f'PAY_{i}' for i in (0,2,3,4,5,6)] + [f'BILL_AMT{i}' for i in range(1,7)] + [f'PAY_AMT{i}' for i in range(1,7)]
-CATS = ['SEX','EDUCATION','MARRIAGE']
+SOURCE = ['LIMIT_BAL','SEX','EDUCATION','MARRIAGE','AGE'] + [f'PAY_{i}' for i in (0,2,3,4,5,6)] + [f'BILL_AMT{i}' for i in range(1,7)] + [f'PAY_AMT{i}' for i in range(1,7)]
+RAW = ['LIMIT_BAL'] + [f'PAY_{i}' for i in (0,2,3,4,5,6)] + [f'BILL_AMT{i}' for i in range(1,7)] + [f'PAY_AMT{i}' for i in range(1,7)]
 ENGINEERED = ['avg_bill_limit_ratio','max_bill_limit_ratio','late_payment_frequency','max_repayment_delay','avg_payment_amount','payment_variability','bill_change','aggregate_payment_bill_ratio']
-NUMS = [c for c in RAW if c not in CATS] + ENGINEERED
+NUMS = RAW + ENGINEERED
 
 class FeatureBuilder(BaseEstimator, TransformerMixin):
     """Deterministic row features; fitted statistics live in later pipeline steps."""
@@ -32,10 +32,6 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
         for c in RAW:
             d[c] = pd.to_numeric(d[c], errors='coerce')
         d.loc[d.LIMIT_BAL <= 0, 'LIMIT_BAL'] = np.nan
-        d.loc[~d.SEX.isin([1,2]), 'SEX'] = np.nan
-        d['EDUCATION'] = d.EDUCATION.where(d.EDUCATION.isin([1,2,3]), 4)
-        d['MARRIAGE'] = d.MARRIAGE.where(d.MARRIAGE.isin([1,2,3]), 4)
-        d.loc[~d.AGE.between(18,100), 'AGE'] = np.nan
         delays = d[[f'PAY_{i}' for i in (0,2,3,4,5,6)]]
         for c in delays:
             d.loc[~d[c].between(-2,8), c] = np.nan
@@ -53,11 +49,11 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
         d['payment_variability'] = pays.std(axis=1).fillna(0)
         d['bill_change'] = d.BILL_AMT1 - d.BILL_AMT6
         d['aggregate_payment_bill_ratio'] = pays.sum(axis=1, min_count=1).div(bills.clip(lower=0).sum(axis=1, min_count=1).clip(lower=1))
-        return d[NUMS+CATS].replace([np.inf,-np.inf],np.nan)
+        return d[NUMS].replace([np.inf,-np.inf],np.nan)
 
 def load_data(path):
     d = pd.read_excel(path, header=1, engine='xlrd')
-    if set(d.columns) != set(RAW+['ID',TARGET]) or len(d) == 0:
+    if set(d.columns) != set(SOURCE+['ID',TARGET]) or len(d) == 0:
         raise ValueError('Unexpected UCI workbook schema; check header=1')
     if d.ID.isna().any() or d.ID.duplicated().any():
         raise ValueError('Missing or duplicate IDs')
@@ -68,8 +64,7 @@ def load_data(path):
 
 def make_pipeline(name):
     numeric = Pipeline([('impute',SimpleImputer(strategy='median', add_indicator=True)),('scale',StandardScaler())])
-    categorical = Pipeline([('impute',SimpleImputer(strategy='most_frequent')),('encode',OneHotEncoder(handle_unknown='ignore'))])
-    prep = ColumnTransformer([('numeric',numeric,NUMS),('categorical',categorical,CATS)])
+    prep = ColumnTransformer([('numeric',numeric,NUMS)])
     models = {
         'Logistic Regression': LogisticRegression(max_iter=1500, random_state=42),
         'Decision Tree': DecisionTreeClassifier(max_depth=6, min_samples_leaf=100, random_state=42),
@@ -140,6 +135,3 @@ if __name__=='__main__':
     sys.modules['train_model'] = sys.modules['__main__']
     FeatureBuilder.__module__ = 'train_model'
     main()
-
-
-
