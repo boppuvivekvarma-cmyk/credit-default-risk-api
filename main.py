@@ -1,14 +1,46 @@
 """FastAPI inference from the locally trained model.pkl."""
 from pathlib import Path
 import math
+import os
+import sqlite3
+from datetime import datetime, timezone
 import joblib
 import pandas as pd
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from train_model import RAW, optimize_threshold, evaluate
 
 ARTIFACT = joblib.load(Path(__file__).resolve().parent/'model.pkl')
 app = FastAPI(title='Credit Default Risk Prediction with Cost-Sensitive Decisions')
+FRONTEND = Path(__file__).resolve().parent / 'frontend'
+app.mount('/static', StaticFiles(directory=FRONTEND), name='static')
+DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
+LOCAL_DATABASE = Path(__file__).resolve().parent / 'assessments.sqlite3'
+PERSISTENT_STORAGE = bool(DATABASE_URL)
+
+def database_connection():
+    if DATABASE_URL:
+        import psycopg
+        return psycopg.connect(DATABASE_URL)
+    return sqlite3.connect(LOCAL_DATABASE)
+
+def prepare_database():
+    with database_connection() as connection:
+        connection.execute('''CREATE TABLE IF NOT EXISTS assessment_summary (
+            id TEXT PRIMARY KEY, created_at TEXT NOT NULL, model_name TEXT NOT NULL,
+            probability REAL NOT NULL, threshold REAL NOT NULL, review_flag INTEGER NOT NULL
+        )''')
+
+@app.on_event('startup')
+def start_database():
+    if DATABASE_URL or not os.getenv('RENDER'):
+        prepare_database()
+
+@app.get('/', include_in_schema=False)
+def home():
+    return FileResponse(FRONTEND / 'index.html')
 
 class PredictionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -49,6 +81,23 @@ def predict(request:PredictionRequest):
     decision=probability>=ARTIFACT['threshold']
     return {'default_probability':probability,'predicted_class':int(decision),'risk_classification':'high' if decision else 'low','decision':'flag_for_review' if decision else 'no_flag','decision_threshold':ARTIFACT['threshold']}
 
+@app.post('/assessment')
+def assessment(request:PredictionRequest):
+    from uuid import uuid4
+    result = predict(request)
+    if not DATABASE_URL and os.getenv('RENDER'):
+        return {**result, 'record_saved': False}
+    try:
+        with database_connection() as connection:
+            connection.execute('''INSERT INTO assessment_summary
+                (id, created_at, model_name, probability, threshold, review_flag)
+                VALUES ('''+(', '.join(['%s' if DATABASE_URL else '?']*6))+')',
+                (str(uuid4()), datetime.now(timezone.utc).isoformat(), ARTIFACT['model_name'],
+                 result['default_probability'], result['decision_threshold'], result['predicted_class']))
+    except Exception:
+        raise HTTPException(503, detail='Assessment could not be saved. Please retry.')
+    return {**result, 'record_saved': True}
+
 @app.post('/optimize-threshold')
 def optimize(request:CostRequest):
     fp,fn=request.false_positive_cost,request.false_negative_cost
@@ -58,5 +107,6 @@ def optimize(request:CostRequest):
     optimal=evaluate(y,prob,threshold,fp,fn)
     standard=evaluate(y,prob,.5,fp,fn)
     return {'optimal_threshold':threshold,'cost_matrix':[[0,fp],[fn,0]],'optimized_validation':optimal,'standard_050_validation':standard,'estimated_cost_reduction':standard['business_cost']-optimal['business_cost'],'note':'Costs and reductions are illustrative validation estimates. The saved /predict policy is unchanged.'}
+
 
 

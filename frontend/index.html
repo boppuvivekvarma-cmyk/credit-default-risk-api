@@ -1,0 +1,80 @@
+<!doctype html>
+
+<html lang="en">
+
+<head>
+
+  <meta charset="utf-8">
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <meta name="theme-color" content="#10243a">
+
+  <title>ClearPath | Credit risk explorer</title>
+
+  <link rel="stylesheet" href="/static/styles.css">
+
+  <script src="/static/app.js" defer></script>
+
+</head>
+
+<body>
+
+  <header class="site-header"><a class="brand" href="/" aria-label="ClearPath home"><span class="brand-mark">C</span> ClearPath</a><span class="header-note">Credit risk explorer</span></header>
+
+  <main>
+
+    <section class="hero" aria-labelledby="page-title">
+
+      <div><p class="eyebrow">A clearer view of your repayment pattern</p><h1 id="page-title">Understand your credit risk, one step at a time.</h1><p class="hero-copy">Enter six months of credit-card details to explore a research model’s estimate of next-month default risk. You can review your own bill and payment pattern before seeing the result.</p><div class="hero-tags"><span>About 3 minutes</span><span>No account needed</span><span>Details are not saved</span></div><a class="primary-link" href="#assessment">Start an assessment</a></div>
+
+      <div class="hero-art" aria-hidden="true"><div class="art-title">Your last 6 months, made clearer</div><div class="mini-chart"><i style="height:42%"></i><b style="height:26%"></b><i style="height:57%"></i><b style="height:39%"></b><i style="height:48%"></i><b style="height:43%"></b><i style="height:72%"></i><b style="height:50%"></b><i style="height:60%"></i><b style="height:54%"></b><i style="height:79%"></i><b style="height:63%"></b></div><div class="art-legend"><span><em class="bill-dot"></em>Bills</span><span><em class="pay-dot"></em>Payments</span></div></div>
+
+    </section>
+
+    <section class="notice" role="note"><strong>Before you begin</strong><p>This is an educational demonstration using a historical credit-card dataset. It is not a credit score, a lending decision, or financial advice. Please use sample or fictional details, not real account information.</p></section>
+
+    <section id="assessment" class="workspace" aria-labelledby="assessment-title"><div class="section-heading"><div><p class="eyebrow">Your assessment</p><h2 id="assessment-title">Enter your details</h2><p>All amounts should use the same currency units. The oldest month is shown first.</p></div><span class="progress-text" id="progressText">Step 1 of 3</span></div>
+
+      <p class="sample-note">Want to see how it works? <button type="button" id="fillSample" class="text-button">Fill with sample data</button></p><div class="steps" aria-label="Form steps"><span class="step active" data-step-indicator="0">1 · Profile</span><span class="step" data-step-indicator="1">2 · Repayment</span><span class="step" data-step-indicator="2">3 · Bills & payments</span></div>
+
+      <form id="assessmentForm" novalidate>
+
+        <section class="form-step" data-step="0" aria-labelledby="profile-title"><h3 id="profile-title">Your account profile</h3><p class="step-intro">These match the categories in the historical research dataset. They are used only to calculate this demonstration estimate.</p><div class="field-grid">
+
+          <label class="field"><span>Credit limit <small>required</small></span><input name="LIMIT_BAL" type="number" inputmode="decimal" min="1" step="any" required placeholder="e.g. 20000"><small>Maximum amount available on the card.</small></label>
+
+          <label class="field"><span>Age <small>required</small></span><input name="AGE" type="number" inputmode="numeric" min="18" max="100" step="1" required placeholder="e.g. 30"></label>
+
+          <label class="field"><span>Sex recorded in dataset</span><select name="SEX" required><option value="">Choose an option</option><option value="1">Male (dataset code 1)</option><option value="2">Female (dataset code 2)</option></select><small>Historical dataset category; it does not represent all identities.</small></label>
+
+          <label class="field"><span>Education level</span><select name="EDUCATION" required><option value="">Choose an option</option><option value="1">Graduate school</option><option value="2">University</option><option value="3">High school</option><option value="4">Other or unknown</option></select></label>
+
+          <label class="field"><span>Marital status</span><select name="MARRIAGE" required><option value="">Choose an option</option><option value="1">Married</option><option value="2">Single</option><option value="3">Other</option><option value="4">Unknown</option></select></label>
+
+        </div></section>
+
+        <section class="form-step hidden" data-step="1" aria-labelledby="repayment-title"><h3 id="repayment-title">Repayment history</h3><p class="step-intro">For each month, choose whether payment was on time or how many months it was late. Month 6 is the most recent.</p><div id="repaymentFields" class="month-grid"></div></section>
+
+        <section class="form-step hidden" data-step="2" aria-labelledby="amounts-title"><h3 id="amounts-title">Bills and payments</h3><p class="step-intro">Enter the amount billed and paid in each month. A negative bill can mean a credit balance. Payments cannot be negative.</p><div id="amountFields" class="month-grid"></div></section>
+
+        <div class="form-actions"><button type="button" class="button subtle hidden" id="backButton">Back</button><button type="button" class="button primary" id="nextButton">Continue</button><button type="submit" class="button primary hidden" id="submitButton">See my estimate</button></div><p id="formError" class="form-error hidden" role="alert"></p>
+
+      </form>
+
+    </section>
+
+    <section id="results" class="results hidden" aria-labelledby="results-title"><div class="section-heading"><div><p class="eyebrow">Your result</p><h2 id="results-title">A snapshot of your risk estimate</h2></div><button type="button" class="button subtle" id="newAssessment">Start again</button></div><div class="result-grid"><div class="result-card"><span class="card-label">Estimated chance of next-month default</span><strong class="big-number" id="probability">—</strong><p id="decisionText"></p><p class="small-note" id="thresholdText"></p></div><div class="result-card"><span class="card-label">How to read this</span><h3 id="riskTitle">—</h3><p id="riskDescription"></p><p class="small-note">A flag means the model recommends review under the assumed cost policy. It is not a loan decision.</p></div></div><div class="chart-card"><div class="chart-head"><div><h3>Your six-month pattern</h3><p>Compare bills and payments you entered. Month 6 is the most recent.</p></div><div class="chart-key"><span><i class="bill-dot"></i>Bills</span><span><i class="pay-dot"></i>Payments</span></div></div><div id="historyChart" class="history-chart" role="img" aria-label="Six-month bill and payment chart"></div><div id="lateSummary" class="late-summary"></div></div><p class="result-disclaimer">This estimate uses an older dataset. It may not reflect current customers or future outcomes. Your form entries are sent to the model API for this calculation and are not saved by this page.</p></section>
+
+    <section class="about" aria-labelledby="about-title"><div><p class="eyebrow">About this model</p><h2 id="about-title">What happens behind the scenes?</h2><p>A trained model compares the details you enter with patterns in a historical dataset. Its result is a probability estimate, then an illustrative cost-based threshold decides whether to flag the case for review.</p></div><div class="about-points"><div><strong>01</strong><span>Four classifiers were compared using held-out data.</span></div><div><strong>02</strong><span>The review threshold was selected to reduce assumed costs from missed defaults and false alarms.</span></div><div><strong>03</strong><span>Those costs are hypothetical, and the result is not a real lending decision.</span></div><a href="/docs" target="_blank" rel="noopener noreferrer">Explore the API documentation</a></div></section>
+
+    <section class="model-lab" id="model-lab" aria-labelledby="lab-title"><div class="section-heading"><div><p class="eyebrow">For the curious</p><h2 id="lab-title">Explore the model</h2><p>This section shows measured project results. It is separate from your personal assessment.</p></div></div><details><summary>See model comparison and cost analysis</summary><div class="lab-content"><div class="lab-card"><h3>How the classifiers compared</h3><p>Scores below come from validation data. PR-AUC measures how well each model ranks default cases.</p><div id="modelComparison" class="comparison-list" aria-live="polite">Loading measured results…</div><p id="testAccuracy" class="small-note"></p></div><div class="lab-card"><h3>Explore assumed costs</h3><p>These are example cost units, not real bank prices. Changing them recalculates the threshold on saved validation results.</p><form id="costForm" class="cost-form"><label class="field"><span>Cost of a false alarm</span><input type="number" name="false_positive_cost" min="1" step="any" value="2000" required></label><label class="field"><span>Cost of a missed default</span><input type="number" name="false_negative_cost" min="1" step="any" value="20000" required></label><button class="button primary" type="submit">Compare thresholds</button></form><div id="costOutput" class="cost-output" aria-live="polite"></div></div></div></details></section>
+
+  </main>
+
+  <footer><span class="brand"><span class="brand-mark">C</span> ClearPath</span><span>Educational credit risk demonstration · No accounts or saved customer history</span></footer>
+
+</body>
+
+</html>
+

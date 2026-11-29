@@ -4,3 +4,5 @@
 !main.py
 !train_model.py
 !model.pkl
+!frontend
+!frontend/**

@@ -6,6 +6,7 @@ tools/
 postman/
 *.pyc
 *.log
+*.sqlite3
 *.xls
 *.xlsx
 cardlens.ipynb

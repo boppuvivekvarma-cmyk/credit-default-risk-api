@@ -2,6 +2,12 @@
 
 Educational model using the UCI Default of Credit Card Clients workbook. The three main files are `train_model.py`, generated `model.pkl`, and `main.py`.
 
+## Customer application
+
+Open the service root (`/`) for the customer interface. It has no account or sign-in page. It guides a visitor through the 23 model inputs, shows the estimated probability and review flag in plain language, and compares the six months of entered bills and payments. A separate expandable section shows measured model comparisons and the illustrative cost explorer. The interface is an educational demonstration and asks visitors to use fictional data. It must not be used to make lending decisions.
+
+`POST /assessment` uses the same saved model as `/predict`. It stores only an anonymous summary (time, model, probability, threshold, review flag), never the submitted financial fields. For local development it uses `assessments.sqlite3`. For durable deployment set `DATABASE_URL` to a PostgreSQL connection string in the hosting service's secret environment variables. The database table is created on startup. Without `DATABASE_URL`, a Render Free deployment returns the prediction with `record_saved: false`; its ephemeral filesystem must not be treated as durable storage. No customer history is displayed because there is no account identity.
+
 ## Run in the activated VS Code PowerShell terminal
 
 ```powershell
