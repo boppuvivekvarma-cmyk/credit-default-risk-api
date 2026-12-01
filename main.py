@@ -60,7 +60,7 @@ def score(features):
         raise HTTPException(422,detail='All values must be finite')
     if features['LIMIT_BAL'] <= 0:
         raise HTTPException(422,detail='Credit limit must be positive')
-    if any(features[f'PAY_AMT{i}'] < 0 for i in range(1,7)) or any(features[f'PAY_{i}'] not in range(-2,9) for i in (0,2,3,4,5,6)):
+    if any(features[f'PAY_AMT{i}'] < 0 for i in range(1,4)) or any(features[f'PAY_{i}'] not in range(-2,9) for i in (0,2,3)):
         raise HTTPException(422,detail='Invalid payment amount or repayment status')
     row=pd.DataFrame([{c:features[c] for c in RAW}])
     return float(ARTIFACT['pipeline'].predict_proba(row)[0,1])

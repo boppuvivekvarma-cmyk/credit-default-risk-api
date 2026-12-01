@@ -19,7 +19,7 @@ from sklearn.preprocessing import StandardScaler
 ROOT = Path(__file__).resolve().parent
 TARGET = 'default payment next month'
 SOURCE = ['LIMIT_BAL','SEX','EDUCATION','MARRIAGE','AGE'] + [f'PAY_{i}' for i in (0,2,3,4,5,6)] + [f'BILL_AMT{i}' for i in range(1,7)] + [f'PAY_AMT{i}' for i in range(1,7)]
-RAW = ['LIMIT_BAL'] + [f'PAY_{i}' for i in (0,2,3,4,5,6)] + [f'BILL_AMT{i}' for i in range(1,7)] + [f'PAY_AMT{i}' for i in range(1,7)]
+RAW = ['LIMIT_BAL'] + [f'PAY_{i}' for i in (0,2,3)] + [f'BILL_AMT{i}' for i in range(1,4)] + [f'PAY_AMT{i}' for i in range(1,4)]
 ENGINEERED = ['avg_bill_limit_ratio','max_bill_limit_ratio','late_payment_frequency','max_repayment_delay','avg_payment_amount','payment_variability','bill_change','aggregate_payment_bill_ratio']
 NUMS = RAW + ENGINEERED
 
@@ -32,11 +32,11 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
         for c in RAW:
             d[c] = pd.to_numeric(d[c], errors='coerce')
         d.loc[d.LIMIT_BAL <= 0, 'LIMIT_BAL'] = np.nan
-        delays = d[[f'PAY_{i}' for i in (0,2,3,4,5,6)]]
+        delays = d[[f'PAY_{i}' for i in (0,2,3)]]
         for c in delays:
             d.loc[~d[c].between(-2,8), c] = np.nan
-        bills = d[[f'BILL_AMT{i}' for i in range(1,7)]]
-        pays = d[[f'PAY_AMT{i}' for i in range(1,7)]]
+        bills = d[[f'BILL_AMT{i}' for i in range(1,4)]]
+        pays = d[[f'PAY_AMT{i}' for i in range(1,4)]]
         for c in pays:
             d.loc[d[c] < 0, c] = np.nan
         limit = d.LIMIT_BAL
@@ -47,7 +47,7 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
         d['max_repayment_delay'] = delays.max(axis=1)
         d['avg_payment_amount'] = pays.mean(axis=1)
         d['payment_variability'] = pays.std(axis=1).fillna(0)
-        d['bill_change'] = d.BILL_AMT1 - d.BILL_AMT6
+        d['bill_change'] = d.BILL_AMT1 - d.BILL_AMT3
         d['aggregate_payment_bill_ratio'] = pays.sum(axis=1, min_count=1).div(bills.clip(lower=0).sum(axis=1, min_count=1).clip(lower=1))
         return d[NUMS].replace([np.inf,-np.inf],np.nan)
 
