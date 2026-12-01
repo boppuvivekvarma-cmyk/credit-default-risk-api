@@ -68,7 +68,7 @@ def make_pipeline(name):
     models = {
         'Logistic Regression': LogisticRegression(max_iter=1500, random_state=42),
         'Decision Tree': DecisionTreeClassifier(max_depth=6, min_samples_leaf=100, random_state=42),
-        'Random Forest': RandomForestClassifier(n_estimators=160, min_samples_leaf=15, max_features='sqrt', n_jobs=-1, random_state=42),
+        'Random Forest': RandomForestClassifier(n_estimators=160, min_samples_leaf=15, max_features='sqrt', n_jobs=1, random_state=42),
         'Gradient Boosting': GradientBoostingClassifier(n_estimators=140, learning_rate=.06, max_depth=3, min_samples_leaf=40, random_state=42),
     }
     return Pipeline([('features',FeatureBuilder()),('preprocess',prep),('model',models[name])])
@@ -77,6 +77,45 @@ def evaluate(y, prob, threshold, fp_cost, fn_cost):
     pred = (np.asarray(prob) >= threshold).astype(int)
     tn,fp,fn,tp = confusion_matrix(y,pred,labels=[0,1]).ravel()
     return {'accuracy':float(accuracy_score(y,pred)), 'precision':float(precision_score(y,pred,zero_division=0)), 'recall':float(recall_score(y,pred,zero_division=0)), 'f1':float(f1_score(y,pred,zero_division=0)), 'roc_auc':float(roc_auc_score(y,prob)), 'pr_auc':float(average_precision_score(y,prob)), 'brier_score':float(brier_score_loss(y,prob)), 'confusion_matrix':[[int(tn),int(fp)],[int(fn),int(tp)]], 'false_positives':int(fp), 'false_negatives':int(fn), 'business_cost':float(fp*fp_cost+fn*fn_cost)}
+
+def calibration_audit(y, prob, train_rate):
+    """Report probability quality on held-out data without changing the model."""
+    y, prob = np.asarray(y), np.asarray(prob)
+    bins = []
+    for left, right in zip(np.linspace(0, 1, 11)[:-1], np.linspace(0, 1, 11)[1:]):
+        mask = (prob >= left) & (prob < right if right < 1 else prob <= right)
+        if mask.any():
+            bins.append({'range': [float(left), float(right)], 'count': int(mask.sum()),
+                         'mean_probability': float(prob[mask].mean()),
+                         'observed_default_rate': float(y[mask].mean())})
+    ece = sum(b['count'] * abs(b['mean_probability'] - b['observed_default_rate']) for b in bins) / len(y)
+    return {'brier_score': float(brier_score_loss(y, prob)),
+            'training_rate_baseline_brier': float(brier_score_loss(y, np.full(len(y), train_rate))),
+            'expected_calibration_error': float(ece), 'bins': bins}
+
+def group_audit(y, prob, threshold, demographics):
+    """Aggregate post-selection test checks; demographics are never model inputs."""
+    y, prob = np.asarray(y), np.asarray(prob)
+    predicted = prob >= threshold
+    definitions = {'sex': [('male_code_1', demographics.SEX == 1), ('female_code_2', demographics.SEX == 2)],
+                   'age': [('under_35', demographics.AGE < 35), ('35_or_older', demographics.AGE >= 35)],
+                   'education': [('graduate_code_1', demographics.EDUCATION == 1),
+                                 ('university_code_2', demographics.EDUCATION == 2),
+                                 ('high_school_code_3', demographics.EDUCATION == 3)]}
+    output = {}
+    for category, groups in definitions.items():
+        output[category] = []
+        for label, group in groups:
+            mask = np.asarray(group)
+            if mask.sum() < 100:
+                continue
+            tn, fp, fn, tp = confusion_matrix(y[mask], predicted[mask], labels=[0, 1]).ravel()
+            output[category].append({'group': label, 'count': int(mask.sum()),
+                                     'default_rate': float(y[mask].mean()),
+                                     'recall': float(tp / (tp + fn)) if tp + fn else None,
+                                     'false_positive_rate': float(fp / (fp + tn)) if fp + tn else None,
+                                     'precision': float(tp / (tp + fp)) if tp + fp else None})
+    return output
 
 def optimize_threshold(y, prob, fp_cost, fn_cost):
     """Search every distinct validation score plus 0 and 1; ties favor higher cutoff."""
@@ -121,7 +160,11 @@ def main():
     test_prob=selected['model'].predict_proba(X_test)[:,1]
     test_metrics=evaluate(y_test,test_prob,selected['threshold'],args.fp_cost,args.fn_cost)
     test_at_050=evaluate(y_test,test_prob,.5,args.fp_cost,args.fn_cost)
-    artifact={'pipeline':selected['model'],'model_name':selected['name'],'feature_names':RAW,'engineered_features':ENGINEERED,'threshold':selected['threshold'],'fp_cost':args.fp_cost,'fn_cost':args.fn_cost,'validation_labels':y_val.to_numpy(),'validation_probabilities':selected['prob'],'validation_metrics':selected['metrics'],'validation_at_050':selected['at_050'],'test_metrics':test_metrics,'test_at_050':test_at_050,'baseline_validation_metrics':baseline_metrics,'model_comparison':[{k:r[k] for k in ('name','threshold','metrics','cv_pr_auc_mean','at_050')} for r in results],'split_sizes':{'train':len(y_train),'validation':len(y_val),'test':len(y_test)},'random_state':42}
+    source = pd.read_excel(args.data, header=1, engine='xlrd')
+    audit = source.loc[X_test.index, ['SEX', 'AGE', 'EDUCATION']]
+    calibration = calibration_audit(y_test, test_prob, float(y_train.mean()))
+    group_results = group_audit(y_test, test_prob, selected['threshold'], audit)
+    artifact={'pipeline':selected['model'],'model_name':selected['name'],'feature_names':RAW,'engineered_features':ENGINEERED,'threshold':selected['threshold'],'fp_cost':args.fp_cost,'fn_cost':args.fn_cost,'validation_labels':y_val.to_numpy(),'validation_probabilities':selected['prob'],'validation_metrics':selected['metrics'],'validation_at_050':selected['at_050'],'test_metrics':test_metrics,'test_at_050':test_at_050,'baseline_validation_metrics':baseline_metrics,'model_comparison':[{k:r[k] for k in ('name','threshold','metrics','cv_pr_auc_mean','at_050')} for r in results],'split_sizes':{'train':len(y_train),'validation':len(y_val),'test':len(y_test)},'random_state':42,'calibration_audit':calibration,'group_audit':group_results}
     args.output.parent.mkdir(parents=True,exist_ok=True)
     joblib.dump(artifact,args.output)
     print('Selected:',selected['name'],'validation threshold:',selected['threshold'])
@@ -129,6 +172,8 @@ def main():
     print('Validation optimized:',json.dumps(selected['metrics']))
     print('Untouched test at 0.50:',json.dumps(test_at_050))
     print('Untouched test at cost threshold:',json.dumps(test_metrics))
+    print('Test probability calibration:',json.dumps(calibration))
+    print('Test group audit (aggregate, not model inputs):',json.dumps(group_results))
     print('Saved:',args.output)
 if __name__=='__main__':
     import sys

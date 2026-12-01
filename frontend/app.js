@@ -58,9 +58,56 @@ const sample={LIMIT_BAL:50000,PAY_0:0,PAY_2:1,PAY_3:0,PAY_4:0,PAY_5:-1,PAY_6:0,B
 
 document.querySelector('#fillSample').addEventListener('click',()=>{for(const [key,value] of Object.entries(sample))form.elements[key].value=String(value);showStep(0);document.querySelector('#assessment').scrollIntoView({behavior:'smooth'});document.querySelector('#formError').classList.add('hidden')});
 
-async function loadModelInfo(){const target=document.querySelector('#modelComparison');try{const response=await fetch('/model-info');if(!response.ok)throw new Error('Model details are unavailable.');const data=await response.json();target.replaceChildren();for(const row of data.model_comparison){const item=document.createElement('div');item.className='comparison-row';const name=document.createElement('strong');name.textContent=row.name;const values=document.createElement('span');values.textContent=`PR-AUC ${(row.metrics.pr_auc*100).toFixed(1)}% · Cost ${numberFormat(row.metrics.business_cost)}`;item.append(name,values);target.append(item)}document.querySelector('#testAccuracy').textContent=`Selected model: ${data.model_name}. Test accuracy at the standard 0.50 threshold: ${(data.test_accuracy_at_050*100).toFixed(1)}%. At the cost threshold: ${(data.test_accuracy_at_cost_threshold*100).toFixed(1)}%.`}catch(err){target.textContent=err.message}}
-
+async function loadModelInfo(){
+  const target=document.querySelector('#modelComparison');
+  try{
+    const response=await fetch('/model-info');
+    if(!response.ok)throw new Error('Model details are unavailable.');
+    const data=await response.json();
+    target.replaceChildren();
+    for(const row of data.model_comparison){
+      const item=document.createElement('div');item.className='comparison-row';
+      const name=document.createElement('strong');name.textContent=row.name;
+      const values=document.createElement('span');values.textContent=`PR-AUC ${(row.metrics.pr_auc*100).toFixed(1)}% · Cost ${numberFormat(row.metrics.business_cost)}`;
+      item.append(name,values);target.append(item);
+    }
+    const testCost=data.test_metrics, testStandard=data.test_at_050;
+    document.querySelector('#testAccuracy').textContent=`Selected model: ${data.model_name}. On ${numberFormat(data.split_sizes.test)} untouched test cases, the 0.50 rule had ${(testStandard.accuracy*100).toFixed(1)}% accuracy and ${(testStandard.recall*100).toFixed(1)}% default recall. The cost rule had ${(testCost.accuracy*100).toFixed(1)}% accuracy and ${(testCost.recall*100).toFixed(1)}% recall, with more false alarms.`;
+    const calibration=data.calibration_audit;
+    document.querySelector('#calibrationSummary').textContent=`On test data, the probability Brier score was ${calibration.brier_score.toFixed(3)} (lower is better), compared with ${calibration.training_rate_baseline_brier.toFixed(3)} from predicting the same training default rate for everyone. The average calibration gap across ten probability bands was ${(calibration.expected_calibration_error*100).toFixed(1)} percentage points.`;
+    const education=data.group_audit.education;
+    const min=Math.min(...education.map(g=>g.false_positive_rate));
+    const max=Math.max(...education.map(g=>g.false_positive_rate));
+    const sex=data.group_audit.sex, age=data.group_audit.age;
+    const gap=groups=>Math.abs(groups[0].recall-groups[1].recall)*100;
+    document.querySelector('#groupSummary').textContent=`Under the selected rule, false-alarm rates across historical education groups ranged from ${(min*100).toFixed(1)}% to ${(max*100).toFixed(1)}%. Default-recall gaps were ${gap(sex).toFixed(1)} percentage points across the dataset's sex codes and ${gap(age).toFixed(1)} points across age groups. These are descriptive checks, not proof of fairness.`;
+  }catch(err){target.textContent=err.message;document.querySelector('#calibrationSummary').textContent='Probability check unavailable.';document.querySelector('#groupSummary').textContent=''}
+}
 loadModelInfo();
 
-const costForm=document.querySelector('#costForm');costForm.addEventListener('submit',async e=>{e.preventDefault();const output=document.querySelector('#costOutput');const button=costForm.querySelector('button');const costs=Object.fromEntries([...new FormData(costForm)].map(([k,v])=>[k,Number(v)]));if(Object.values(costs).some(v=>!Number.isFinite(v)||v<=0)){output.textContent='Enter two positive cost values.';return}button.disabled=true;output.textContent='Calculating from validation results…';try{const response=await fetch('/optimize-threshold',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(costs)});if(!response.ok)throw new Error('Could not calculate the threshold. Please try again.');const result=await response.json();const optimized=result.optimized_validation;const standard=result.standard_050_validation;output.replaceChildren();const heading=document.createElement('strong');heading.textContent=`Best threshold: ${(result.optimal_threshold*100).toFixed(1)}%`;const body=document.createElement('p');body.textContent=`At 0.50: ${standard.false_negatives} missed defaults, ${standard.false_positives} false alarms, cost ${numberFormat(standard.business_cost)}. At the selected threshold: ${optimized.false_negatives} missed defaults, ${optimized.false_positives} false alarms, cost ${numberFormat(optimized.business_cost)}.`;const note=document.createElement('small');note.textContent=`Estimated reduction: ${numberFormat(result.estimated_cost_reduction)} cost units on validation data. Your personal result above is not recalculated by this explorer.`;output.append(heading,body,note)}catch(err){output.textContent=err.message}finally{button.disabled=false}});
-
+const costForm=document.querySelector('#costForm');
+costForm.addEventListener('submit',async e=>{
+  e.preventDefault();const output=document.querySelector('#costOutput');const button=costForm.querySelector('button');
+  const costs=Object.fromEntries([...new FormData(costForm)].map(([k,v])=>[k,Number(v)]));
+  if(Object.values(costs).some(v=>!Number.isFinite(v)||v<=0)){output.textContent='Enter two positive cost values.';return}
+  button.disabled=true;output.textContent='Calculating from validation results…';
+  try{
+    const response=await fetch('/optimize-threshold',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(costs)});
+    if(!response.ok)throw new Error('Could not calculate the threshold. Please try again.');
+    const result=await response.json(), optimized=result.optimized_validation, standard=result.standard_050_validation;
+    output.replaceChildren();
+    const heading=document.createElement('strong');heading.textContent=`Estimated best threshold: ${(result.optimal_threshold*100).toFixed(1)}%`;
+    const intro=document.createElement('p');intro.textContent=`Assumed cost: ${numberFormat(costs.false_positive_cost)} per false alarm and ${numberFormat(costs.false_negative_cost)} per missed default. True positives and true negatives cost 0.`;
+    const wrap=document.createElement('div');wrap.className='cost-table-wrap';
+    const table=document.createElement('table');table.className='cost-table';
+    const header=document.createElement('tr');for(const title of ['Rule','Precision','Default recall','False alarms','Missed defaults','Total cost']){const cell=document.createElement('th');cell.textContent=title;header.append(cell)}
+    const thead=document.createElement('thead');thead.append(header);table.append(thead);
+    const tbody=document.createElement('tbody');
+    for(const [label,metric] of [['Standard 50%',standard],[`Lowest cost ${(result.optimal_threshold*100).toFixed(1)}%`,optimized]]){
+      const row=document.createElement('tr');for(const value of [label,`${(metric.precision*100).toFixed(1)}%`,`${(metric.recall*100).toFixed(1)}%`,numberFormat(metric.false_positives),numberFormat(metric.false_negatives),numberFormat(metric.business_cost)]){const cell=document.createElement('td');cell.textContent=value;row.append(cell)}tbody.append(row)
+    }
+    table.append(tbody);wrap.append(table);
+    const note=document.createElement('small');note.textContent=`Estimated reduction: ${numberFormat(result.estimated_cost_reduction)} cost units on validation data. These are hypothetical assumptions; changing them here does not recalculate the personal result above.`;
+    output.append(heading,intro,wrap,note);
+  }catch(err){output.textContent=err.message}finally{button.disabled=false}
+});
