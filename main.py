@@ -1,6 +1,7 @@
 """FastAPI inference from the locally trained model.pkl."""
 from pathlib import Path
 import math
+import json
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ FRONTEND = Path(__file__).resolve().parent / 'frontend'
 app.mount('/static', StaticFiles(directory=FRONTEND), name='static')
 DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
 LOCAL_DATABASE = Path(__file__).resolve().parent / 'assessments.sqlite3'
+DEMO_DATABASE = Path(__file__).resolve().parent / 'demo_profiles.sqlite3'
 PERSISTENT_STORAGE = bool(DATABASE_URL)
 
 def database_connection():
@@ -67,6 +69,35 @@ def score(features):
 
 @app.get('/health')
 def health(): return {'status':'ok','model_loaded':True}
+
+def demo_connection():
+    if not DEMO_DATABASE.is_file():
+        raise HTTPException(503, detail='Demo profiles are unavailable')
+    connection = sqlite3.connect(f'file:{DEMO_DATABASE.as_posix()}?mode=ro', uri=True)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+@app.get('/demo-profiles')
+def demo_profiles():
+    with demo_connection() as connection:
+        rows = connection.execute('SELECT profile_id, title, summary FROM demo_profiles ORDER BY display_order').fetchall()
+    return {'source': 'Anonymized historical examples from the UCI credit-card dataset',
+            'profiles': [dict(row) for row in rows]}
+
+@app.get('/demo-profiles/{profile_id}')
+def demo_profile(profile_id: str):
+    with demo_connection() as connection:
+        row = connection.execute('SELECT profile_id, title, summary, features_json FROM demo_profiles WHERE profile_id = ?', (profile_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail='Example profile not found')
+    features = json.loads(row['features_json'])
+    probability = score(features)
+    decision = probability >= ARTIFACT['threshold']
+    return {'profile_id': row['profile_id'], 'title': row['title'], 'summary': row['summary'],
+            'source': 'Anonymized historical UCI record; not a current bank customer',
+            'features': features, 'default_probability': probability,
+            'predicted_class': int(decision), 'decision_threshold': ARTIFACT['threshold'],
+            'decision': 'flag_for_review' if decision else 'no_flag'}
 
 @app.get('/model-info')
 def model_info():

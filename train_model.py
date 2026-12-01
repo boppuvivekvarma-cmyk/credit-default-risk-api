@@ -1,6 +1,7 @@
 """Train four credit-default models and select a validation-cost policy."""
 import argparse
 import json
+import sqlite3
 from pathlib import Path
 import joblib
 import numpy as np
@@ -117,6 +118,34 @@ def group_audit(y, prob, threshold, demographics):
                                      'precision': float(tp / (tp + fp)) if tp + fp else None})
     return output
 
+def save_demo_profiles(X_examples, model, threshold, destination):
+    """Package illustrative validation rows; this does not affect model selection."""
+    delays = X_examples[['PAY_0', 'PAY_2', 'PAY_3']].gt(0).sum(axis=1)
+    usable = X_examples[RAW].notna().all(axis=1)
+    usable &= X_examples[['BILL_AMT1', 'BILL_AMT2', 'BILL_AMT3']].gt(0).all(axis=1)
+    usable &= X_examples[['PAY_AMT1', 'PAY_AMT2', 'PAY_AMT3']].gt(0).all(axis=1)
+    probabilities = pd.Series(model.predict_proba(X_examples)[:, 1], index=X_examples.index)
+    profiles = [
+        ('steady', 'No reported delay', 'Three recent months without a reported repayment delay.', (delays == 0) & (probabilities < threshold)),
+        ('one_delay', 'One delayed month', 'One of the three recent months has a repayment delay.', (delays == 1) & (probabilities >= threshold) & (probabilities < .3)),
+        ('repeated_delays', 'Repeated delays', 'More than one recent month has a repayment delay.', (delays >= 2) & (probabilities >= .3)),
+    ]
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(destination) as connection:
+        connection.execute('DROP TABLE IF EXISTS demo_profiles')
+        connection.execute('''CREATE TABLE demo_profiles (
+            profile_id TEXT PRIMARY KEY, title TEXT NOT NULL, summary TEXT NOT NULL,
+            features_json TEXT NOT NULL, display_order INTEGER NOT NULL
+        )''')
+        for order, (profile_id, title, summary, pattern) in enumerate(profiles, 1):
+            matches = X_examples.loc[usable & pattern, RAW]
+            if matches.empty:
+                raise ValueError(f'No usable historical row for {profile_id}')
+            row = matches.iloc[0]
+            features = {name: float(row[name]) for name in RAW}
+            connection.execute('INSERT INTO demo_profiles VALUES (?, ?, ?, ?, ?)',
+                               (profile_id, title, summary, json.dumps(features), order))
+
 def optimize_threshold(y, prob, fp_cost, fn_cost):
     """Search every distinct validation score plus 0 and 1; ties favor higher cutoff."""
     y,prob = np.asarray(y),np.asarray(prob)
@@ -167,6 +196,7 @@ def main():
     artifact={'pipeline':selected['model'],'model_name':selected['name'],'feature_names':RAW,'engineered_features':ENGINEERED,'threshold':selected['threshold'],'fp_cost':args.fp_cost,'fn_cost':args.fn_cost,'validation_labels':y_val.to_numpy(),'validation_probabilities':selected['prob'],'validation_metrics':selected['metrics'],'validation_at_050':selected['at_050'],'test_metrics':test_metrics,'test_at_050':test_at_050,'baseline_validation_metrics':baseline_metrics,'model_comparison':[{k:r[k] for k in ('name','threshold','metrics','cv_pr_auc_mean','at_050')} for r in results],'split_sizes':{'train':len(y_train),'validation':len(y_val),'test':len(y_test)},'random_state':42,'calibration_audit':calibration,'group_audit':group_results}
     args.output.parent.mkdir(parents=True,exist_ok=True)
     joblib.dump(artifact,args.output)
+    save_demo_profiles(X_val, selected['model'], selected['threshold'], args.output.parent / 'demo_profiles.sqlite3')
     print('Selected:',selected['name'],'validation threshold:',selected['threshold'])
     print('Validation at 0.50:',json.dumps(selected['at_050']))
     print('Validation optimized:',json.dumps(selected['metrics']))
@@ -175,6 +205,7 @@ def main():
     print('Test probability calibration:',json.dumps(calibration))
     print('Test group audit (aggregate, not model inputs):',json.dumps(group_results))
     print('Saved:',args.output)
+    print('Saved anonymous demo profiles:', args.output.parent / 'demo_profiles.sqlite3')
 if __name__=='__main__':
     import sys
     sys.modules['train_model'] = sys.modules['__main__']

@@ -4,5 +4,6 @@
 !main.py
 !train_model.py
 !model.pkl
+!demo_profiles.sqlite3
 !frontend
 !frontend/**

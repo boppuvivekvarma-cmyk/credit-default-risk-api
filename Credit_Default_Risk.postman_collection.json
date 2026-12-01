@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Credit Default Risk API",
-    "description": "Public demo requests for the mentor evaluation. The temporary URL works only while FastAPI and cloudflared are running.",
+    "description": "Public educational demo requests using anonymized historical examples and the saved credit-risk model.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -46,6 +46,46 @@
             "exec": [
               "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
               "pm.test(\"Measured metrics present\", function () { pm.expect(pm.response.json().test_metrics).to.have.property(\"accuracy\"); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List historical examples",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/demo-profiles"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+              "pm.test(\"Three examples\", function () { pm.expect(pm.response.json().profiles).to.have.length(3); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Score a historical example",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/demo-profiles/steady"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+              "pm.test(\"Model probability\", function () { pm.expect(pm.response.json().default_probability).to.be.within(0, 1); });"
             ]
           }
         }

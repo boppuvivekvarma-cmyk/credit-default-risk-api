@@ -7,6 +7,7 @@ postman/
 *.pyc
 *.log
 *.sqlite3
+!demo_profiles.sqlite3
 *.xls
 *.xlsx
 cardlens.ipynb

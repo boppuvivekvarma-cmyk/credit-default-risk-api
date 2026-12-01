@@ -1,41 +1,46 @@
-const form=document.querySelector('#assessmentForm');
-const errorBox=document.querySelector('#formError');
+const list=document.querySelector('#profileList');
+const errorBox=document.querySelector('#profileError');
 const payKeys=['PAY_3','PAY_2','PAY_0'];
-const months=document.querySelector('#monthFields');
-const options=[['-2','No bill or payment due'],['-1','Paid in full'],['0','On time / no delay'],...Array.from({length:8},(_,i)=>[String(i+1),`${i+1} month${i?'s':''} late`])];
-for(let m=1;m<=3;m++){
-  const original=4-m, payKey=payKeys[m-1];
-  const card=document.createElement('div');card.className='month-card';
-  card.innerHTML=`<h4>Month ${m}${m===3?' · most recent':''}</h4><label class="field"><span>Repayment status</span><select name="${payKey}" required><option value="">Choose status</option>${options.map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select></label><label class="field"><span>Bill amount</span><input name="BILL_AMT${original}" type="number" inputmode="decimal" step="any" required placeholder="e.g. 3000"></label><label class="field"><span>Amount paid</span><input name="PAY_AMT${original}" type="number" inputmode="decimal" min="0" step="any" required placeholder="e.g. 1000"></label>`;
-  months.append(card);
-}
-function validateForm(){
-  for(const field of form.querySelectorAll('input,select')){
-    field.setAttribute('aria-invalid',String(!field.checkValidity()));
-    if(!field.checkValidity()){
-      errorBox.textContent='Please complete the highlighted field with a valid value.';
-      errorBox.classList.remove('hidden');field.focus();field.reportValidity();return false;
-    }
-  }
-  errorBox.classList.add('hidden');return true;
-}
-form.addEventListener('input',e=>{if(e.target.matches('input,select'))e.target.removeAttribute('aria-invalid')});
 
 function numberFormat(n){return new Intl.NumberFormat(undefined,{maximumFractionDigits:0}).format(n)}
 
-function drawChart(features){const bills=Array.from({length:3},(_,i)=>features[`BILL_AMT${3-i}`]);const pays=Array.from({length:3},(_,i)=>features[`PAY_AMT${3-i}`]);const max=Math.max(1,...bills.map(v=>Math.max(0,v)),...pays);const chart=document.querySelector('#historyChart');chart.replaceChildren();for(let i=0;i<3;i++){const month=document.createElement('div');month.className='chart-month';const bars=document.createElement('div');bars.className='bars';for(const [value,type] of [[Math.max(0,bills[i]),'bill'],[pays[i],'pay']]){const bar=document.createElement('div');bar.className=`bar ${type}`;bar.style.height=`${Math.max(1,value/max*100)}%`;bar.title=`Month ${i+1} ${type}: ${numberFormat(value)}`;bars.append(bar)}const label=document.createElement('div');label.className='month-label';label.textContent=`Month ${i+1}`;const values=document.createElement('div');values.className='month-values';values.textContent=`${numberFormat(bills[i])} / ${numberFormat(pays[i])}`;month.append(bars,label,values);chart.append(month)}chart.setAttribute('aria-label',`Three-month chart. Bills: ${bills.join(', ')}. Payments: ${pays.join(', ')}.`);const late=payKeys.filter(k=>features[k]>0).length;document.querySelector('#lateSummary').textContent=late===0?'No late-payment months were entered.':`${late} of the 3 months were marked as late payments.`}
+function drawChart(features){const bills=Array.from({length:3},(_,i)=>features[`BILL_AMT${3-i}`]);const pays=Array.from({length:3},(_,i)=>features[`PAY_AMT${3-i}`]);const max=Math.max(1,...bills.map(v=>Math.max(0,v)),...pays);const chart=document.querySelector('#historyChart');chart.replaceChildren();for(let i=0;i<3;i++){const month=document.createElement('div');month.className='chart-month';const bars=document.createElement('div');bars.className='bars';for(const [value,type] of [[Math.max(0,bills[i]),'bill'],[pays[i],'pay']]){const bar=document.createElement('div');bar.className=`bar ${type}`;bar.style.height=`${Math.max(1,value/max*100)}%`;bar.title=`Month ${i+1} ${type}: ${numberFormat(value)}`;bars.append(bar)}const label=document.createElement('div');label.className='month-label';label.textContent=`Month ${i+1}`;const values=document.createElement('div');values.className='month-values';values.textContent=`${numberFormat(bills[i])} / ${numberFormat(pays[i])}`;month.append(bars,label,values);chart.append(month)}chart.setAttribute('aria-label',`Three-month chart. Bills: ${bills.join(', ')}. Payments: ${pays.join(', ')}.`);const late=payKeys.filter(k=>features[k]>0).length;document.querySelector('#lateSummary').textContent=late===0?'No late-payment months appear in this record.':`${late} of the 3 months show repayment delays.`}
 
-form.addEventListener('submit',async e=>{e.preventDefault();if(!validateForm())return;const features=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]));const button=document.querySelector('#submitButton');button.disabled=true;button.textContent='Calculating…';try{const response=await fetch('/assessment',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});if(!response.ok)throw new Error(response.status===422?'Some values were rejected. Please check your entries.':'The model is unavailable right now. Please try again shortly.');const result=await response.json();document.querySelector('#probability').textContent=`${(result.default_probability*100).toFixed(1)}%`;document.querySelector('#decisionText').textContent=result.predicted_class?'Flagged for review under the project’s cost policy.':'Not flagged for review under the project’s cost policy.';document.querySelector('#riskTitle').textContent=result.predicted_class?'Pattern flagged for review':'No review flag';document.querySelector('#riskDescription').textContent=result.predicted_class?'This historical model places the entered pattern above its review threshold. Many customers without a later default are also flagged.':'This historical model places the entered pattern below its review threshold. It cannot guarantee future repayment.';document.querySelector('#thresholdText').textContent=`Review threshold: ${(result.decision_threshold*100).toFixed(1)}%. This threshold reflects hypothetical costs assigned to missed defaults and false alarms.`;drawChart(features);document.querySelector('#results').classList.remove('hidden');document.querySelector('#results').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){errorBox.textContent=err.message;errorBox.classList.remove('hidden')}finally{button.disabled=false;button.textContent='See my estimate'}});
-
-document.querySelector('#newAssessment').addEventListener('click',()=>{form.reset();document.querySelector('#results').classList.add('hidden');errorBox.classList.add('hidden');document.querySelector('#assessment').scrollIntoView({behavior:'smooth'})});
-
-
-
-const sample={LIMIT_BAL:50000,PAY_0:0,PAY_2:1,PAY_3:0,BILL_AMT1:21000,BILL_AMT2:19000,BILL_AMT3:18000,PAY_AMT1:2500,PAY_AMT2:2200,PAY_AMT3:2000};
-document.querySelector('#fillSample').addEventListener('click',()=>{
-  for(const [key,value] of Object.entries(sample))form.elements[key].value=String(value);
-  errorBox.classList.add('hidden');document.querySelector('#assessment').scrollIntoView({behavior:'smooth'});
-});
+async function loadProfiles(){
+  try{
+    const response=await fetch('/demo-profiles');
+    if(!response.ok)throw new Error('Examples are unavailable right now. Please try again shortly.');
+    const data=await response.json();list.replaceChildren();
+    for(const profile of data.profiles){
+      const card=document.createElement('article');card.className='profile-card';
+      const number=document.createElement('span');number.className='profile-kicker';number.textContent='Historical example';
+      const title=document.createElement('h3');title.textContent=profile.title;
+      const description=document.createElement('p');description.textContent=profile.summary;
+      const button=document.createElement('button');button.className='button primary';button.type='button';button.textContent='View this example';
+      button.addEventListener('click',()=>showProfile(profile.profile_id,button));
+      card.append(number,title,description,button);list.append(card);
+    }
+  }catch(err){list.textContent=err.message}
+}
+async function showProfile(id,button){
+  button.disabled=true;button.textContent='Loading…';errorBox.classList.add('hidden');
+  try{
+    const response=await fetch(`/demo-profiles/${encodeURIComponent(id)}`);
+    if(!response.ok)throw new Error('This example could not be loaded. Please try again.');
+    const result=await response.json();
+    document.querySelector('#exampleTitle').textContent=result.title.toLowerCase();
+    document.querySelector('#probability').textContent=`${(result.default_probability*100).toFixed(1)}%`;
+    document.querySelector('#decisionText').textContent=result.predicted_class?'This record is flagged for review under the project’s cost rule.':'This record is not flagged under the project’s cost rule.';
+    document.querySelector('#riskTitle').textContent=result.predicted_class?'Pattern flagged for review':'No review flag';
+    document.querySelector('#riskDescription').textContent=result.predicted_class?'The recorded pattern is above the illustrative review threshold. Many historical non-default records are flagged too.':'The recorded pattern is below the illustrative review threshold. This does not guarantee future repayment.';
+    document.querySelector('#thresholdText').textContent=`Review threshold: ${(result.decision_threshold*100).toFixed(1)}%. It reflects hypothetical costs for missed defaults and false alarms.`;
+    drawChart(result.features);
+    document.querySelector('#results').classList.remove('hidden');
+    document.querySelector('#results').scrollIntoView({behavior:'smooth',block:'start'});
+  }catch(err){errorBox.textContent=err.message;errorBox.classList.remove('hidden')}
+  finally{button.disabled=false;button.textContent='View this example'}
+}
+loadProfiles();
 
 async function loadModelInfo(){
   const target=document.querySelector('#modelComparison');
