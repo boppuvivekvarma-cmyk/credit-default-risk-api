@@ -2,6 +2,7 @@
 import argparse
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 import joblib
 import numpy as np
@@ -13,7 +14,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score, average_precision_score, confusion_matrix, brier_score_loss
-from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score
+from sklearn.model_selection import train_test_split, StratifiedKFold, GridSearchCV
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -115,7 +116,8 @@ def group_audit(y, prob, threshold, demographics):
                                      'default_rate': float(y[mask].mean()),
                                      'recall': float(tp / (tp + fn)) if tp + fn else None,
                                      'false_positive_rate': float(fp / (fp + tn)) if fp + tn else None,
-                                     'precision': float(tp / (tp + fp)) if tp + fp else None})
+                                     'precision': float(tp / (tp + fp)) if tp + fp else None,
+                                     'flag_rate': float(predicted[mask].mean())})
     return output
 
 def save_demo_profiles(X_examples, model, threshold, destination):
@@ -179,10 +181,61 @@ def group_permutation_audit(model, X_val, y_val):
         output.append({'group': name, 'pr_auc_drop': float(baseline - np.mean(scores))})
     return sorted(output, key=lambda item: item['pr_auc_drop'], reverse=True)
 
+def threshold_sweep(y, prob, fp_cost, fn_cost):
+    """Validation-only, visible one-percentage-point decision sweep."""
+    rows = []
+    for threshold in np.linspace(0, 1, 101):
+        metrics = evaluate(y, prob, float(threshold), fp_cost, fn_cost)
+        tn, fp = metrics['confusion_matrix'][0]
+        fn, tp = metrics['confusion_matrix'][1]
+        rows.append({'threshold': float(threshold), 'tn': tn, 'fp': fp, 'fn': fn, 'tp': tp,
+                     'precision': metrics['precision'], 'recall': metrics['recall'],
+                     'false_positive_rate': float(fp / (fp + tn)) if fp + tn else 0.0,
+                     'business_cost': metrics['business_cost'],
+                     'cost_per_record': metrics['business_cost'] / len(y)})
+    return rows
+
+def bootstrap_intervals(y, prob, indices):
+    """Paired stratified bootstrap intervals for ranking metrics."""
+    y, prob = np.asarray(y), np.asarray(prob)
+    pr, roc = [], []
+    for sample in indices:
+        pr.append(average_precision_score(y[sample], prob[sample]))
+        roc.append(roc_auc_score(y[sample], prob[sample]))
+    return {'pr_auc': [float(v) for v in np.percentile(pr, [2.5, 97.5])],
+            'roc_auc': [float(v) for v in np.percentile(roc, [2.5, 97.5])]}
+
+def baseline_costs(y, prob, threshold, fp_cost, fn_cost):
+    policies = {'flag_nobody': evaluate(y, prob, 1.000001, fp_cost, fn_cost),
+                'flag_everybody': evaluate(y, prob, 0.0, fp_cost, fn_cost),
+                'standard_050': evaluate(y, prob, 0.5, fp_cost, fn_cost),
+                'selected': evaluate(y, prob, threshold, fp_cost, fn_cost)}
+    selected = policies['selected']['business_cost']
+    return {name: {'cost': result['business_cost'],
+                   'cost_per_record': result['business_cost'] / len(y),
+                   'savings_vs_selected': result['business_cost'] - selected,
+                   'savings_percent': 100 * (result['business_cost'] - selected) / result['business_cost'] if result['business_cost'] else 0.0,
+                   'false_positives': result['false_positives'],
+                   'false_negatives': result['false_negatives']}
+            for name, result in policies.items()}
+
+def sensitivity_analysis(y, prob, fp_cost):
+    output = []
+    for ratio in (1, 2, 3, 5, 10, 20):
+        fn_cost = fp_cost * ratio
+        threshold = optimize_threshold(y, prob, fp_cost, fn_cost)
+        metrics = evaluate(y, prob, threshold, fp_cost, fn_cost)
+        output.append({'fn_to_fp_ratio': ratio, 'threshold': threshold,
+                       'business_cost': metrics['business_cost'],
+                       'cost_per_record': metrics['business_cost'] / len(y),
+                       'false_positives': metrics['false_positives'],
+                       'false_negatives': metrics['false_negatives']})
+    return output
+
 def optimize_threshold(y, prob, fp_cost, fn_cost):
-    """Search every distinct validation score plus 0 and 1; ties favor higher cutoff."""
+    """Search 0.00 to 1.00 in steps of 0.01; ties favor higher cutoff."""
     y,prob = np.asarray(y),np.asarray(prob)
-    thresholds = np.unique(np.r_[0., prob, 1.])
+    thresholds = np.linspace(0, 1, 101)
     order = np.argsort(prob)
     sorted_p, sorted_y = prob[order], y[order]
     positions = np.searchsorted(sorted_p, thresholds, side='left')
@@ -206,20 +259,50 @@ def main():
     print(f'Rows train={len(y_train)} validation={len(y_val)} test={len(y_test)}; default rate={y.mean():.4f}')
     print(f'Illustrative cost matrix [[TN,FP],[FN,TP]] = [[0,{args.fp_cost:g}],[{args.fn_cost:g},0]]')
     results=[]
+    rng = np.random.default_rng(42)
+    val_labels = y_val.to_numpy()
+    positive = np.flatnonzero(val_labels == 1)
+    negative = np.flatnonzero(val_labels == 0)
+    bootstrap_indices = [np.r_[rng.choice(positive, len(positive), replace=True),
+                               rng.choice(negative, len(negative), replace=True)]
+                         for _ in range(500)]
     baseline=np.zeros(len(y_val))
     baseline_metrics=evaluate(y_val,baseline,.5,args.fp_cost,args.fn_cost)
     print('Majority baseline validation:',json.dumps(baseline_metrics))
     for name in ('Logistic Regression','Decision Tree','Random Forest','Gradient Boosting'):
-        model=make_pipeline(name)
-        cv=cross_val_score(model,X_train,y_train,cv=StratifiedKFold(3,shuffle=True,random_state=42),scoring='average_precision',n_jobs=1)
-        model.fit(X_train,y_train)
+        search_spaces={
+            'Logistic Regression': {'model__C':[0.5,1.0]},
+            'Decision Tree': {'model__max_depth':[5,6]},
+            'Random Forest': {'model__min_samples_leaf':[15,25]},
+            'Gradient Boosting': {'model__n_estimators':[120,140]},
+        }
+        search=GridSearchCV(make_pipeline(name),search_spaces[name],
+                            cv=StratifiedKFold(3,shuffle=True,random_state=42),
+                            scoring='average_precision',n_jobs=1,refit=True)
+        search.fit(X_train,y_train)
+        model=search.best_estimator_
+        cv_mean=float(search.best_score_)
         prob=model.predict_proba(X_val)[:,1]
         threshold=optimize_threshold(y_val,prob,args.fp_cost,args.fn_cost)
         m=evaluate(y_val,prob,threshold,args.fp_cost,args.fn_cost)
-        results.append({'name':name,'model':model,'prob':prob,'threshold':threshold,'metrics':m,'cv_pr_auc_mean':float(cv.mean()),'at_050':evaluate(y_val,prob,.5,args.fp_cost,args.fn_cost)})
-        print(f'{name:20} CV PR-AUC={cv.mean():.4f} val PR-AUC={m["pr_auc"]:.4f} ROC-AUC={m["roc_auc"]:.4f} accuracy@0.50={results[-1]["at_050"]["accuracy"]:.4f} accuracy@cost={m["accuracy"]:.4f} precision={m["precision"]:.4f} recall={m["recall"]:.4f} F1={m["f1"]:.4f} FP={m["false_positives"]} FN={m["false_negatives"]} cost={m["business_cost"]:,.0f} threshold={threshold:.5f}')
+        intervals = bootstrap_intervals(y_val, prob, bootstrap_indices)
+        results.append({'name':name,'model':model,'prob':prob,'threshold':threshold,'metrics':m,'cv_pr_auc_mean':cv_mean,'best_params':search.best_params_,'at_050':evaluate(y_val,prob,.5,args.fp_cost,args.fn_cost),'confidence_intervals':intervals})
+        print(f'{name:20} CV PR-AUC={cv_mean:.4f} params={search.best_params_} val PR-AUC={m["pr_auc"]:.4f} ROC-AUC={m["roc_auc"]:.4f} accuracy@0.50={results[-1]["at_050"]["accuracy"]:.4f} accuracy@cost={m["accuracy"]:.4f} precision={m["precision"]:.4f} recall={m["recall"]:.4f} F1={m["f1"]:.4f} FP={m["false_positives"]} FN={m["false_negatives"]} cost={m["business_cost"]:,.0f} threshold={threshold:.5f}')
     selected=min(results,key=lambda r:(r['metrics']['business_cost'],-r['metrics']['pr_auc'],r['name']))
+    comparison_target = max((r for r in results if r['name'] != selected['name']),
+                            key=lambda r:r['metrics']['pr_auc'])
+    paired_pr_differences = []
+    for sample in bootstrap_indices:
+        paired_pr_differences.append(average_precision_score(val_labels[sample], selected['prob'][sample]) -
+                                     average_precision_score(val_labels[sample], comparison_target['prob'][sample]))
+    model_difference = {'compared_with': comparison_target['name'],
+                        'selected_minus_best_pr_auc_ci': [float(v) for v in np.percentile(paired_pr_differences, [2.5, 97.5])],
+                        'note': 'An interval containing zero does not establish a ranking difference; model selection uses assumed validation cost.'}
     importance = group_permutation_audit(selected['model'], X_val, y_val)
+    sweep = threshold_sweep(y_val, selected['prob'], args.fp_cost, args.fn_cost)
+    validation_baselines = baseline_costs(y_val, selected['prob'], selected['threshold'], args.fp_cost, args.fn_cost)
+    sensitivity = sensitivity_analysis(y_val, selected['prob'], args.fp_cost)
+    validation_calibration = calibration_audit(y_val, selected['prob'], float(y_train.mean()))
     test_prob=selected['model'].predict_proba(X_test)[:,1]
     test_metrics=evaluate(y_test,test_prob,selected['threshold'],args.fp_cost,args.fn_cost)
     test_at_050=evaluate(y_test,test_prob,.5,args.fp_cost,args.fn_cost)
@@ -227,9 +310,11 @@ def main():
     audit = source.loc[X_test.index, ['SEX', 'AGE', 'EDUCATION']]
     calibration = calibration_audit(y_test, test_prob, float(y_train.mean()))
     group_results = group_audit(y_test, test_prob, selected['threshold'], audit)
-    artifact={'pipeline':selected['model'],'model_name':selected['name'],'feature_names':RAW,'engineered_features':ENGINEERED,'threshold':selected['threshold'],'fp_cost':args.fp_cost,'fn_cost':args.fn_cost,'validation_labels':y_val.to_numpy(),'validation_probabilities':selected['prob'],'validation_metrics':selected['metrics'],'validation_at_050':selected['at_050'],'test_metrics':test_metrics,'test_at_050':test_at_050,'baseline_validation_metrics':baseline_metrics,'model_comparison':[{k:r[k] for k in ('name','threshold','metrics','cv_pr_auc_mean','at_050')} for r in results],'split_sizes':{'train':len(y_train),'validation':len(y_val),'test':len(y_test)},'random_state':42,'calibration_audit':calibration,'group_audit':group_results,'feature_group_importance':importance}
+    artifact={'pipeline':selected['model'],'model_name':selected['name'],'feature_names':RAW,'engineered_features':ENGINEERED,'threshold':selected['threshold'],'fp_cost':args.fp_cost,'fn_cost':args.fn_cost,'validation_labels':y_val.to_numpy(),'validation_probabilities':selected['prob'],'validation_metrics':selected['metrics'],'validation_at_050':selected['at_050'],'test_metrics':test_metrics,'test_at_050':test_at_050,'baseline_validation_metrics':baseline_metrics,'model_comparison':[{k:r[k] for k in ('name','threshold','metrics','cv_pr_auc_mean','best_params','at_050','confidence_intervals')} for r in results],'split_sizes':{'train':len(y_train),'validation':len(y_val),'test':len(y_test)},'random_state':42,'calibration_audit':calibration,'validation_calibration_audit':validation_calibration,'group_audit':group_results,'feature_group_importance':importance,'threshold_sweep':sweep,'validation_baselines':validation_baselines,'sensitivity_analysis':sensitivity,'model_difference':model_difference,'model_version':'uci-3month-v2','trained_at_utc':datetime.now(timezone.utc).isoformat(),'target_rate':float(y.mean()),'dataset_rows':len(y)}
     args.output.parent.mkdir(parents=True,exist_ok=True)
     joblib.dump(artifact,args.output)
+    metadata = {key: artifact[key] for key in ('model_name','model_version','trained_at_utc','threshold','fp_cost','fn_cost','split_sizes','dataset_rows','target_rate','feature_names','validation_metrics','test_metrics','validation_baselines','sensitivity_analysis','model_difference')}
+    (args.output.parent / 'model_metadata.json').write_text(json.dumps(metadata, indent=2), encoding='utf-8')
     save_demo_profiles(X_val, selected['model'], selected['threshold'], args.output.parent / 'demo_profiles.sqlite3')
     count = save_demo_records(X_test, args.output.parent / 'demo_profiles.sqlite3')
     print('Selected:',selected['name'],'validation threshold:',selected['threshold'])
