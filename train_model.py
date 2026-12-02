@@ -22,6 +22,9 @@ ROOT = Path(__file__).resolve().parent
 TARGET = 'default payment next month'
 SOURCE = ['LIMIT_BAL','SEX','EDUCATION','MARRIAGE','AGE'] + [f'PAY_{i}' for i in (0,2,3,4,5,6)] + [f'BILL_AMT{i}' for i in range(1,7)] + [f'PAY_AMT{i}' for i in range(1,7)]
 RAW = ['LIMIT_BAL'] + [f'PAY_{i}' for i in (0,2,3)] + [f'BILL_AMT{i}' for i in range(1,4)] + [f'PAY_AMT{i}' for i in range(1,4)]
+SIX_RAW = ['LIMIT_BAL'] + [f'BILL_AMT{i}' for i in range(1,7)] + [f'PAY_AMT{i}' for i in range(1,7)]
+SIX_ENGINEERED = ['avg_bill_limit_ratio','max_bill_limit_ratio','avg_payment_amount',
+                  'payment_variability','bill_change','aggregate_payment_bill_ratio']
 ENGINEERED = ['avg_bill_limit_ratio','max_bill_limit_ratio','late_payment_frequency','max_repayment_delay','avg_payment_amount','payment_variability','bill_change','aggregate_payment_bill_ratio']
 NUMS = RAW + ENGINEERED
 
@@ -52,6 +55,42 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
         d['bill_change'] = d.BILL_AMT1 - d.BILL_AMT3
         d['aggregate_payment_bill_ratio'] = pays.sum(axis=1, min_count=1).div(bills.clip(lower=0).sum(axis=1, min_count=1).clip(lower=1))
         return d[NUMS].replace([np.inf,-np.inf],np.nan)
+
+class SixMonthFeatureBuilder(BaseEstimator, TransformerMixin):
+    """Six months of bills and payments; no repayment-status codes inferred."""
+    def fit(self, X, y=None):
+        return self
+    def transform(self, X):
+        d = X.copy()
+        for column in SIX_RAW:
+            d[column] = pd.to_numeric(d[column], errors='coerce')
+        d.loc[d.LIMIT_BAL <= 0, 'LIMIT_BAL'] = np.nan
+        bills = d[[f'BILL_AMT{i}' for i in range(1,7)]]
+        payments = d[[f'PAY_AMT{i}' for i in range(1,7)]]
+        for column in payments:
+            d.loc[d[column] < 0, column] = np.nan
+        ratios = bills.div(d.LIMIT_BAL, axis=0)
+        d['avg_bill_limit_ratio'] = ratios.mean(axis=1)
+        d['max_bill_limit_ratio'] = ratios.max(axis=1)
+        d['avg_payment_amount'] = payments.mean(axis=1)
+        d['payment_variability'] = payments.std(axis=1).fillna(0)
+        d['bill_change'] = d.BILL_AMT1 - d.BILL_AMT6
+        d['aggregate_payment_bill_ratio'] = payments.sum(axis=1, min_count=1).div(
+            bills.clip(lower=0).sum(axis=1, min_count=1).clip(lower=1))
+        return d[SIX_RAW + SIX_ENGINEERED].replace([np.inf,-np.inf],np.nan)
+
+def make_six_month_pipeline(name):
+    numeric = Pipeline([('impute', SimpleImputer(strategy='median', add_indicator=True)),
+                        ('scale', StandardScaler())])
+    preprocess = ColumnTransformer([('numeric', numeric, SIX_RAW + SIX_ENGINEERED)])
+    estimators = {
+        'Logistic Regression': LogisticRegression(max_iter=1500, random_state=42),
+        'Decision Tree': DecisionTreeClassifier(max_depth=6, min_samples_leaf=100, random_state=42),
+        'Random Forest': RandomForestClassifier(n_estimators=160, min_samples_leaf=25, n_jobs=1, random_state=42),
+        'Gradient Boosting': GradientBoostingClassifier(n_estimators=120, learning_rate=.06, max_depth=3, min_samples_leaf=40, random_state=42),
+    }
+    return Pipeline([('features', SixMonthFeatureBuilder()), ('preprocess', preprocess),
+                     ('model', estimators[name])])
 
 def load_data(path):
     d = pd.read_excel(path, header=1, engine='xlrd')
@@ -245,14 +284,92 @@ def optimize_threshold(y, prob, fp_cost, fn_cost):
     best = np.flatnonzero(costs == costs.min())[-1]
     return float(thresholds[best])
 
+def train_six_month(data_path, output_path, fp_cost, fn_cost):
+    """Train one shared model for ID lookup and manual six-month inputs."""
+    workbook = pd.read_excel(data_path, header=1, engine='xlrd')
+    if set(workbook.columns) != set(SOURCE + ['ID', TARGET]) or workbook.ID.isna().any() or workbook.ID.duplicated().any():
+        raise ValueError('Unexpected UCI workbook schema or duplicate IDs')
+    y = pd.to_numeric(workbook[TARGET], errors='raise').astype(int)
+    if not y.isin([0, 1]).all():
+        raise ValueError('Target must contain only 0 and 1')
+    X = workbook[SIX_RAW]
+    X_tv, X_test, y_tv, y_test = train_test_split(X, y, test_size=.2, stratify=y, random_state=42)
+    X_train, X_val, y_train, y_val = train_test_split(
+        X_tv, y_tv, test_size=.25, stratify=y_tv, random_state=42)
+    search_spaces = {
+        'Logistic Regression': {'model__C': [.5, 1.]},
+        'Decision Tree': {'model__max_depth': [5, 6]},
+        'Random Forest': {'model__min_samples_leaf': [15, 25]},
+        'Gradient Boosting': {'model__n_estimators': [120, 140]},
+    }
+    results = []
+    for name, grid in search_spaces.items():
+        search = GridSearchCV(make_six_month_pipeline(name), grid,
+                              cv=StratifiedKFold(3, shuffle=True, random_state=42),
+                              scoring='average_precision', n_jobs=1, refit=True)
+        search.fit(X_train, y_train)
+        model = search.best_estimator_
+        probability = model.predict_proba(X_val)[:, 1]
+        threshold = optimize_threshold(y_val, probability, fp_cost, fn_cost)
+        metrics = evaluate(y_val, probability, threshold, fp_cost, fn_cost)
+        results.append({'name': name, 'model': model, 'probability': probability,
+                        'threshold': threshold, 'metrics': metrics,
+                        'cv_pr_auc': float(search.best_score_), 'best_params': search.best_params_})
+        print('Six-month candidate:', name, 'CV PR-AUC', round(search.best_score_, 4),
+              'validation PR-AUC', round(metrics['pr_auc'], 4), 'cost', metrics['business_cost'])
+    selected = min(results, key=lambda row: (row['metrics']['business_cost'],
+                                            -row['metrics']['pr_auc'], row['name']))
+    test_probability = selected['model'].predict_proba(X_test)[:, 1]
+    test_metrics = evaluate(y_test, test_probability, selected['threshold'], fp_cost, fn_cost)
+    artifact = {
+        'pipeline': selected['model'], 'model_name': selected['name'],
+        'model_version': 'uci-6month-bills-payments-v1',
+        'feature_names': SIX_RAW, 'engineered_features': SIX_ENGINEERED,
+        'threshold': selected['threshold'], 'fp_cost': fp_cost, 'fn_cost': fn_cost,
+        'validation_metrics': selected['metrics'], 'test_metrics': test_metrics,
+        'test_at_050': evaluate(y_test, test_probability, .5, fp_cost, fn_cost),
+        'validation_calibration': calibration_audit(y_val, selected['probability'], float(y_train.mean())),
+        'test_calibration': calibration_audit(y_test, test_probability, float(y_train.mean())),
+        'model_comparison': [{key: row[key] for key in ('name', 'threshold', 'metrics', 'cv_pr_auc', 'best_params')}
+                             for row in results],
+        'split_sizes': {'train': len(X_train), 'validation': len(X_val), 'test': len(X_test)},
+        'trained_at_utc': datetime.now(timezone.utc).isoformat(),
+    }
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(artifact, output_path)
+    metadata = {key: artifact[key] for key in ('model_name', 'model_version', 'feature_names',
+                'engineered_features', 'threshold', 'fp_cost', 'fn_cost', 'validation_metrics',
+                'test_metrics', 'test_at_050', 'validation_calibration', 'test_calibration',
+                'model_comparison', 'split_sizes', 'trained_at_utc')}
+    (output_path.parent / 'model_6month_metadata.json').write_text(
+        json.dumps(metadata, indent=2), encoding='utf-8')
+    db_path = output_path.parent / 'six_month_records.sqlite3'
+    with sqlite3.connect(db_path) as connection:
+        connection.execute('DROP TABLE IF EXISTS historical_records')
+        connection.execute('CREATE TABLE historical_records (dataset_id INTEGER PRIMARY KEY, features_json TEXT NOT NULL)')
+        connection.executemany('INSERT INTO historical_records VALUES (?, ?)',
+            ((int(workbook.loc[index, 'ID']), json.dumps({key: float(row[key]) for key in SIX_RAW}))
+             for index, row in X.iterrows()))
+    print('Six-month selected:', selected['name'], 'threshold:', selected['threshold'])
+    print('Six-month validation:', json.dumps(selected['metrics']))
+    print('Six-month untouched test:', json.dumps(test_metrics))
+    print('Six-month test calibration:', json.dumps(artifact['test_calibration']))
+    print('Six-month records:', len(X), 'saved to', db_path)
+    print('Six-month artifact:', output_path)
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--data',type=Path,default=ROOT/'default of credit card clients.xls')
     p.add_argument('--output',type=Path,default=ROOT/'model.pkl')
     p.add_argument('--fp-cost',type=float,default=2000)
     p.add_argument('--fn-cost',type=float,default=20000)
+    p.add_argument('--six-month', action='store_true', help='Train the shared six-month ID/manual model')
     args=p.parse_args()
     if not np.isfinite([args.fp_cost,args.fn_cost]).all() or min(args.fp_cost,args.fn_cost)<=0: p.error('Costs must be finite and positive')
+    if args.six_month:
+        destination = ROOT / 'model_6month.pkl' if args.output == ROOT / 'model.pkl' else args.output
+        train_six_month(args.data, destination, args.fp_cost, args.fn_cost)
+        return
     X,y=load_data(args.data)
     X_tv,X_test,y_tv,y_test=train_test_split(X,y,test_size=.2,stratify=y,random_state=42)
     X_train,X_val,y_train,y_val=train_test_split(X_tv,y_tv,test_size=.25,stratify=y_tv,random_state=42)
@@ -332,4 +449,5 @@ if __name__=='__main__':
     import sys
     sys.modules['train_model'] = sys.modules['__main__']
     FeatureBuilder.__module__ = 'train_model'
+    SixMonthFeatureBuilder.__module__ = 'train_model'
     main()
