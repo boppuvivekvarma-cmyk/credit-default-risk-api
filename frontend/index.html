@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f8f6">
   <title>ClearPath | Understand a payment pattern</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4">
-  <script src="/static/app.js?v=4" defer></script>
+  <link rel="stylesheet" href="/static/styles.css?v=7">
+  <script src="/static/app.js?v=7" defer></script>
 </head>
 <body>
   <header class="site-header"><a class="brand" href="/" aria-label="ClearPath home"><span class="brand-mark">C</span><span>ClearPath</span></a><span class="header-note">Credit risk demonstration</span></header>
@@ -15,21 +15,36 @@
       <p class="eyebrow">A simple look at repayment patterns</p>
       <h1 id="page-title">Understand what a payment history can show.</h1>
       <p class="hero-copy">Explore a historical payment record and see how our project model responds. There are no financial details to fill in.</p>
-      <a class="button primary" href="#examples">See the examples <span aria-hidden="true">→</span></a>
-      <p class="hero-footnote">Thousands of held-out sample records · No personal details requested</p>
+      <a class="button primary" href="#keyResult">See the project result <span aria-hidden="true">→</span></a>
+      <p class="hero-footnote">6,000 held-out sample records · No personal details requested</p>
     </section>
     <div class="notice" role="note"><strong>These are sample records, not your account.</strong><span>They come from an older public dataset. This demonstration does not give a credit score or make a lending decision.</span></div>
+    <section id="keyResult" class="evidence-panel" aria-labelledby="key-title">
+      <p class="eyebrow">Project result</p><h2 id="key-title">The decision rule and its tradeoff</h2>
+      <p class="evidence-intro">The model estimates next-month default from historical records. A review threshold decides which records to flag. Lower thresholds catch more defaults but also create more false alarms.</p>
+      <div class="key-grid"><div class="key-card"><span>Selected model</span><strong id="keyModel">Loading…</strong></div><div class="key-card"><span>Review threshold</span><strong id="keyThreshold">—</strong></div><div class="key-card"><span>Validation cost per record</span><strong id="keyCost">—</strong><small>Assumed cost units</small></div><div class="key-card"><span>Test mistakes at this rule</span><strong id="keyMistakes">—</strong><small>False alarms / missed defaults</small></div></div>
+      <p id="baselineSummary" class="evidence-note">Connecting to the server. If it is waking up, this may take up to a minute…</p>
+    </section>
+    <section class="evidence-panel" id="thresholdExplorer" aria-labelledby="threshold-title"><p class="eyebrow">Explore the tradeoff</p><h2 id="threshold-title">Move the review threshold</h2><p class="evidence-intro">This chart uses saved validation predictions. Moving the slider explores a different rule; it does not change the deployed prediction policy.</p>
+      <label class="slider-label" for="thresholdSlider">Threshold <strong id="sliderValue">—</strong></label><input id="thresholdSlider" type="range" min="0" max="100" step="1" value="50">
+      <div class="sweep-layout"><div><svg id="sweepChart" viewBox="0 0 640 240" role="img" aria-labelledby="sweepChartTitle sweepChartDescription"><title id="sweepChartTitle">False alarms, missed defaults, and assumed cost by threshold</title><desc id="sweepChartDescription">A line chart showing mistakes and cost as the threshold changes from zero to one.</desc></svg><p class="chart-caption">Validation records · Green: false alarms · Rust: missed defaults · Blue: cost (separate scale) · Dashed: selected threshold</p></div><div class="live-metrics"><h3>At this threshold</h3><dl><div><dt>False alarms</dt><dd id="liveFp">—</dd></div><div><dt>Missed defaults</dt><dd id="liveFn">—</dd></div><div><dt>Recall</dt><dd id="liveRecall">—</dd></div><div><dt>Precision</dt><dd id="livePrecision">—</dd></div><div><dt>Assumed total cost</dt><dd id="liveCost">—</dd></div></dl><p id="liveMatrix" class="small-note"></p></div></div>
+    </section>
+    <section class="evidence-panel" id="costEvidence" aria-labelledby="cost-title"><p class="eyebrow">Cost-sensitive decision</p><h2 id="cost-title">What do mistakes cost?</h2><p class="evidence-intro">For this assignment we assume a missed default costs ten times a false alarm. A missed default could mean an unpaid balance; a false alarm could mean unnecessary review or lost goodwill. These are illustrative cost units, not measured bank prices or rupees.</p>
+      <div class="cost-layout"><table class="matrix-table"><caption>Assumed cost matrix</caption><thead><tr><th scope="col">Actual outcome</th><th scope="col">No flag</th><th scope="col">Flag for review</th></tr></thead><tbody><tr><th scope="row">No default</th><td>0</td><td id="matrixFp">2,000</td></tr><tr><th scope="row">Default</th><td id="matrixFn">20,000</td><td>0</td></tr></tbody></table><form id="publicCostForm" class="public-cost-form"><label>False alarm cost<input name="false_positive_cost" type="number" min="1" max="100000000" value="2000" required></label><label>Missed default cost<input name="false_negative_cost" type="number" min="1" max="100000000" value="20000" required></label><div><button class="button primary" type="submit">Recalculate</button><button class="button secondary" id="resetCosts" type="button">Reset</button></div></form></div><p id="costEvidenceResult" class="evidence-note">The default rule uses the original project assumptions.</p><p id="theoryThreshold" class="small-note"></p>
+    </section>
+    <section class="evidence-panel" id="modelEvidence" aria-labelledby="model-title"><p class="eyebrow">Measured evidence</p><h2 id="model-title">How the models compare</h2><div class="table-scroll"><table class="evidence-table"><thead><tr><th>Model</th><th>PR-AUC (95% CI)</th><th>ROC-AUC (95% CI)</th><th>Brier</th><th>Recall</th><th>Precision</th><th>Assumed cost</th></tr></thead><tbody id="modelEvidenceRows"></tbody></table></div><p id="modelDifference" class="evidence-note"></p><h3>Cost ratio sensitivity</h3><p class="small-note">False alarm cost fixed at 2,000 units; missed default cost varies. Validation results. Blue cost bars share a scale within this chart.</p><div id="sensitivityChart" class="sensitivity-chart" role="img" aria-label="Optimal threshold and cost by missed-default to false-alarm cost ratio"></div><div class="table-scroll"><table class="evidence-table"><thead><tr><th>Cost ratio</th><th>Best threshold</th><th>False alarms</th><th>Missed defaults</th><th>Total cost</th></tr></thead><tbody id="sensitivityRows"></tbody></table></div></section>
+    <section class="evidence-panel" id="reliabilityEvidence" aria-labelledby="reliability-title"><p class="eyebrow">Reliability and group checks</p><h2 id="reliability-title">What should we be careful about?</h2><p id="calibrationEvidence" class="evidence-intro">Loading probability check…</p><div id="calibrationChart" class="calibration-chart" role="img" aria-label="Historical test calibration by probability band"></div><p class="small-note">Predicted versus observed default rates by probability band on the held-out test set. This is descriptive; the model was not recalibrated.</p><h3>Group-level errors</h3><div class="table-scroll"><table class="evidence-table"><thead><tr><th>Dataset group</th><th>Records</th><th>Default recall</th><th>False-alarm rate</th><th>Flag rate</th></tr></thead><tbody id="fairnessRows"></tbody></table></div><p class="small-note">These historical group differences are not proof of fairness. Sex, age, and education are not prediction inputs.</p></section>
     <section id="examples" class="workspace" aria-labelledby="examples-title">
       <div class="section-heading"><p class="eyebrow">Step 1</p><h2 id="examples-title">Explore a payment history</h2><p>Load a random historical record, or revisit one using its sample ID. The ID only finds the record; it is not used to predict risk.</p></div>
       <div class="sample-picker"><button class="button primary" id="randomSample" type="button">Show a random sample</button><form id="sampleLookup"><label for="sampleId">Have a sample ID?</label><div><input id="sampleId" name="sample_id" placeholder="S-0001" pattern="S-[0-9]{4}" maxlength="6" required><button class="button secondary" type="submit">Find sample</button></div></form></div>
       <h3 class="preset-heading">Or start with a familiar pattern</h3><p class="preset-note">These three examples were selected to show different repayment patterns.</p>
-      <div id="profileList" class="profile-list" aria-live="polite">Loading examples…</div>
+      <div id="profileList" class="profile-list" aria-live="polite"><div class="profile-card skeleton" aria-hidden="true"></div><div class="profile-card skeleton" aria-hidden="true"></div><div class="profile-card skeleton" aria-hidden="true"></div></div>
       <p id="profileError" class="form-error hidden" role="alert"></p>
     </section>
     <section id="results" class="results hidden" aria-labelledby="results-title">
       <div class="section-heading"><p class="eyebrow">Step 2 · Historical record</p><h2 id="results-title"><span id="exampleTitle">Payment history</span></h2><p>Here is what the recorded months show, followed by the model's estimate.</p></div>
       <div class="result-layout">
-        <div class="chart-card"><div class="chart-head"><div><h3>Bills and payments</h3><p>Month 3 is the most recent. Amounts use the dataset's units.</p></div><div class="chart-key"><span><i class="bill-dot"></i>Bill</span><span><i class="pay-dot"></i>Payment</span></div></div><div id="historyChart" class="history-chart" role="img" aria-label="Three-month bill and payment chart"></div><div id="lateSummary" class="late-summary"></div></div>
+        <div class="chart-card"><div class="chart-head"><div><h3>Bills and payments</h3><p>Month 3 is the most recent. Amounts are in NT dollars in this historical Taiwan dataset.</p></div><div class="chart-key"><span><i class="bill-dot"></i>Bill</span><span><i class="pay-dot"></i>Payment</span></div></div><div id="historyChart" class="history-chart" role="img" aria-label="Three-month bill and payment chart"></div><div id="lateSummary" class="late-summary"></div></div>
         <div class="result-card"><span class="card-label">Model estimate for the next month</span><strong class="big-number" id="probability">—</strong><p class="probability-caption">Estimated chance of a missed repayment in this historical example</p><div class="decision-box"><h3 id="riskTitle">—</h3><p id="decisionText"></p></div><p class="small-note" id="riskDescription"></p></div>
       </div>
       <div class="next-steps"><h3>What would be useful to check?</h3><ul id="nextSteps"></ul><p>For a real account, check its actual statements or speak with your bank. This example cannot tell you your personal risk.</p></div>
@@ -47,6 +62,6 @@
       <a class="api-link" href="/docs" target="_blank" rel="noopener noreferrer">API documentation</a>
     </section>
   </main>
-  <footer><span class="brand"><span class="brand-mark">C</span><span>ClearPath</span></span><span>Educational demonstration using historical public data</span></footer>
+  <footer><span class="brand"><span class="brand-mark">C</span><span>ClearPath</span></span><nav aria-label="Project links"><a href="https://github.com/boppuvivekvarma-cmyk/credit-default-risk-api" target="_blank" rel="noopener noreferrer">Source code</a><a href="/docs">API docs</a><a href="/methodology">Download methodology</a></nav><span>Educational demonstration using historical public data</span></footer>
 </body>
 </html>

@@ -4,17 +4,25 @@ import math
 import json
 import os
 import sqlite3
+import time
+from collections import defaultdict, deque
 from datetime import datetime, timezone
 import joblib
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from train_model import RAW, optimize_threshold, evaluate
 
-ARTIFACT = joblib.load(Path(__file__).resolve().parent/'model.pkl')
+MODEL_PATH = Path(__file__).resolve().parent / 'model.pkl'
+if not MODEL_PATH.is_file():
+    raise RuntimeError('model.pkl is missing; run python train_model.py before starting the API')
+ARTIFACT = joblib.load(MODEL_PATH)
+if 'pipeline' not in ARTIFACT or 'threshold' not in ARTIFACT:
+    raise RuntimeError('model.pkl is missing the trained pipeline or threshold; run train_model.py')
 app = FastAPI(title='Credit Default Risk Prediction with Cost-Sensitive Decisions')
+PREDICT_CALLS = defaultdict(deque)
 FRONTEND = Path(__file__).resolve().parent / 'frontend'
 app.mount('/static', StaticFiles(directory=FRONTEND), name='static')
 DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
@@ -44,14 +52,22 @@ def start_database():
 def home():
     return FileResponse(FRONTEND / 'index.html')
 
+@app.get('/methodology', include_in_schema=False)
+def methodology_file():
+    return FileResponse(Path(__file__).resolve().parent / 'docs' / 'METHODOLOGY.md',
+                        media_type='text/markdown', filename='METHODOLOGY.md')
+
 class PredictionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    features: dict[str, float]
+    features: dict[str, float] = Field(json_schema_extra={'example': {
+        'LIMIT_BAL': 20000, 'PAY_0': 2, 'PAY_2': 2, 'PAY_3': -1,
+        'BILL_AMT1': 3913, 'BILL_AMT2': 3102, 'BILL_AMT3': 689,
+        'PAY_AMT1': 0, 'PAY_AMT2': 689, 'PAY_AMT3': 0}})
 
 class CostRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    false_positive_cost: float = Field(default=2000, gt=0)
-    false_negative_cost: float = Field(default=20000, gt=0)
+    false_positive_cost: float = Field(default=2000, gt=0, le=100000000)
+    false_negative_cost: float = Field(default=20000, gt=0, le=100000000)
 
 def score(features):
     missing=set(RAW)-set(features)
@@ -134,16 +150,31 @@ def model_info():
     info['test_accuracy_at_cost_threshold'] = ARTIFACT['test_metrics']['accuracy']
     return info
 
-@app.post('/predict')
-def predict(request:PredictionRequest):
-    probability=score(request.features)
+def prediction_result(features):
+    probability=score(features)
     decision=probability>=ARTIFACT['threshold']
-    return {'default_probability':probability,'predicted_class':int(decision),'risk_classification':'high' if decision else 'low','decision':'flag_for_review' if decision else 'no_flag','decision_threshold':ARTIFACT['threshold']}
+    return {'default_probability':probability,'risk_score':probability,'calibrated_probability':None,
+            'predicted_class':int(decision),'risk_classification':'high' if decision else 'low',
+            'decision':'flag_for_review' if decision else 'no_flag',
+            'decision_threshold':ARTIFACT['threshold'],'threshold':ARTIFACT['threshold'],
+            'expected_cost_flag':(1-probability)*ARTIFACT['fp_cost'],
+            'expected_cost_no_flag':probability*ARTIFACT['fn_cost'],
+            'model_version':ARTIFACT.get('model_version','uci-3month-v1')}
+
+@app.post('/predict')
+def predict(request:PredictionRequest, http_request:Request):
+    client=http_request.client.host if http_request.client else 'unknown'
+    calls=PREDICT_CALLS[client]
+    now=time.monotonic()
+    while calls and calls[0] < now-60: calls.popleft()
+    if len(calls)>=60: raise HTTPException(429,detail='Too many predictions; retry in a minute')
+    calls.append(now)
+    return prediction_result(request.features)
 
 @app.post('/assessment')
 def assessment(request:PredictionRequest):
     from uuid import uuid4
-    result = predict(request)
+    result = prediction_result(request.features)
     if not DATABASE_URL and os.getenv('RENDER'):
         return {**result, 'record_saved': False}
     try:
@@ -166,6 +197,59 @@ def optimize(request:CostRequest):
     optimal=evaluate(y,prob,threshold,fp,fn)
     standard=evaluate(y,prob,.5,fp,fn)
     return {'optimal_threshold':threshold,'cost_matrix':[[0,fp],[fn,0]],'optimized_validation':optimal,'standard_050_validation':standard,'estimated_cost_reduction':standard['business_cost']-optimal['business_cost'],'note':'Costs and reductions are illustrative validation estimates. The saved /predict policy is unchanged.'}
+
+@app.get('/api/model/comparison')
+def model_comparison():
+    return {'selected_model':ARTIFACT['model_name'],'models':ARTIFACT['model_comparison'],
+            'paired_difference':ARTIFACT['model_difference'],'bootstrap_resamples':500}
+
+@app.get('/api/threshold/sweep')
+def sweep():
+    return {'split':'validation','rows':ARTIFACT['threshold_sweep'],
+            'selected_threshold':ARTIFACT['threshold']}
+
+@app.get('/api/cost/optimal')
+def optimal_cost(c_fp:float=2000,c_fn:float=20000):
+    if not all(math.isfinite(v) and 0 < v <= 100000000 for v in (c_fp,c_fn)):
+        raise HTTPException(422,detail='Costs must be finite, positive, and at most 100 million')
+    return optimize(CostRequest(false_positive_cost=c_fp,false_negative_cost=c_fn))
+
+@app.get('/api/cost/sensitivity')
+def cost_sensitivity():
+    return {'split':'validation','false_positive_cost':ARTIFACT['fp_cost'],
+            'rows':ARTIFACT['sensitivity_analysis']}
+
+@app.get('/api/baselines')
+def baselines():
+    return {'validation':ARTIFACT['validation_baselines'],
+            'test_selected':ARTIFACT['test_metrics'],
+            'test_standard_050':ARTIFACT['test_at_050']}
+
+@app.get('/api/calibration')
+def calibration():
+    return {'method':'uncalibrated model probabilities; audited, no recalibration fitted',
+            'validation':ARTIFACT['validation_calibration_audit'],
+            'test':ARTIFACT['calibration_audit']}
+
+@app.get('/api/importance')
+def importance():
+    return {'split':'validation','method':'grouped permutation PR-AUC drop',
+            'groups':ARTIFACT['feature_group_importance']}
+
+@app.get('/api/fairness')
+def fairness():
+    return {'split':'test','note':'Descriptive historical group audit, not proof of fairness',
+            'groups':ARTIFACT['group_audit']}
+
+@app.get('/api/meta')
+def meta():
+    return {'dataset':'UCI Default of Credit Card Clients','rows':ARTIFACT['dataset_rows'],
+            'target':'default payment next month','default_rate':ARTIFACT['target_rate'],
+            'split_sizes':ARTIFACT['split_sizes'],'random_state':ARTIFACT['random_state'],
+            'model_version':ARTIFACT['model_version'],'trained_at_utc':ARTIFACT['trained_at_utc'],
+            'assumed_costs':{'true_negative':0,'false_positive':ARTIFACT['fp_cost'],
+                             'false_negative':ARTIFACT['fn_cost'],'true_positive':0},
+            'source':'https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients'}
 
 
 

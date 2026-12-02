@@ -1,6 +1,19 @@
 const list=document.querySelector('#profileList');
 const errorBox=document.querySelector('#profileError');
 const payKeys=['PAY_3','PAY_2','PAY_0'];
+async function apiFetch(url,options){
+  for(let attempt=0;attempt<3;attempt++){
+    try{
+      const controller=new AbortController();
+      const timer=setTimeout(()=>controller.abort(),25000);
+      try{return await fetch(url,{...options,signal:controller.signal})}finally{clearTimeout(timer)}
+    }catch(error){
+      if(attempt===2)throw error;
+      document.querySelector('#keyModel').textContent='Waking the server…';
+      await new Promise(resolve=>setTimeout(resolve,(attempt+1)*1500));
+    }
+  }
+}
 let comparisonProfiles=[];
 let displayedThreshold=null;
 let savedThreshold=null;
@@ -32,7 +45,7 @@ function renderComparison(){
 
 async function loadProfiles(){
   try{
-    const response=await fetch('/demo-profiles');
+    const response=await apiFetch('/demo-profiles');
     if(!response.ok)throw new Error('Examples are unavailable right now. Please try again shortly.');
     const data=await response.json();list.replaceChildren();
     for(const profile of data.profiles){
@@ -45,14 +58,14 @@ async function loadProfiles(){
       card.append(number,title,description,button);list.append(card);
     }
     comparisonProfiles=await Promise.all(data.profiles.map(async profile=>{
-      const detail=await fetch(`/demo-profiles/${encodeURIComponent(profile.profile_id)}`);
+      const detail=await apiFetch(`/demo-profiles/${encodeURIComponent(profile.profile_id)}`);
       if(!detail.ok)throw new Error('Comparison is unavailable right now.');
       return detail.json();
     }));
     savedThreshold=comparisonProfiles[0].decision_threshold;
     displayedThreshold=savedThreshold;
     renderComparison();
-  }catch(err){if(!list.children.length)list.textContent=err.message;document.querySelector('#comparisonCards').textContent='Comparison is unavailable right now.'}
+  }catch(err){list.textContent=err.message;document.querySelector('#comparisonCards').textContent='Comparison is unavailable right now.'}
 }
 function displayResult(result){
     document.querySelector('#exampleTitle').textContent=result.title;
@@ -72,7 +85,7 @@ function displayResult(result){
 async function loadSample(url,button){
   const original=button.textContent;button.disabled=true;button.textContent='Loading…';errorBox.classList.add('hidden');
   try{
-    const response=await fetch(url);
+    const response=await apiFetch(url);
     if(response.status===404)throw new Error('That sample ID was not found. Try S-0001 or load a random sample.');
     if(!response.ok)throw new Error('This sample could not be loaded. Please try again.');
     const result=await response.json();
@@ -93,7 +106,7 @@ document.querySelector('#sampleLookup').addEventListener('submit',event=>{
 async function loadModelInfo(){
   const target=document.querySelector('#modelComparison');
   try{
-    const response=await fetch('/model-info');
+    const response=await apiFetch('/model-info');
     if(!response.ok)throw new Error('Model details are unavailable.');
     const data=await response.json();
     target.replaceChildren();
@@ -154,3 +167,67 @@ costForm.addEventListener('submit',async e=>{
     displayedThreshold=result.optimal_threshold;renderComparison();
   }catch(err){output.textContent=err.message}finally{button.disabled=false}
 });
+
+const dashboard={sweep:[],selected:0};
+function addSvg(parent,name,attributes){const node=document.createElementNS('http://www.w3.org/2000/svg',name);for(const [key,value] of Object.entries(attributes))node.setAttribute(key,String(value));parent.append(node);return node}
+function renderSweep(){
+  const rows=dashboard.sweep;if(!rows.length)return;
+  const index=Number(document.querySelector('#thresholdSlider').value),row=rows[index];
+  document.querySelector('#sliderValue').textContent=`${index}%`;
+  for(const [id,value] of [['liveFp',numberFormat(row.fp)],['liveFn',numberFormat(row.fn)],['liveRecall',`${(row.recall*100).toFixed(1)}%`],['livePrecision',`${(row.precision*100).toFixed(1)}%`],['liveCost',numberFormat(row.business_cost)]])document.querySelector(`#${id}`).textContent=value;
+  document.querySelector('#liveMatrix').textContent=`Validation confusion matrix: TN ${numberFormat(row.tn)}, FP ${numberFormat(row.fp)}, FN ${numberFormat(row.fn)}, TP ${numberFormat(row.tp)}. Cost per record: ${row.cost_per_record.toFixed(1)} assumed units.`;
+  const svg=document.querySelector('#sweepChart');svg.replaceChildren();
+  const left=42,right=610,top=14,bottom=202,maxCount=Math.max(...rows.map(item=>Math.max(item.fp,item.fn)),1),maxCost=Math.max(...rows.map(item=>item.business_cost),1);
+  addSvg(svg,'line',{x1:left,y1:bottom,x2:right,y2:bottom,stroke:'#9aaba1'});
+  for(const [key,color,max] of [['fp','#337757',maxCount],['fn','#ad6549',maxCount],['business_cost','#426b93',maxCost]]){
+    const points=rows.map((item,i)=>`${left+i*(right-left)/100},${bottom-(item[key]/max)*(bottom-top)}`).join(' ');
+    addSvg(svg,'polyline',{points,fill:'none',stroke:color,'stroke-width':2.5});
+  }
+  addSvg(svg,'line',{x1:left+dashboard.selected*(right-left),y1:top,x2:left+dashboard.selected*(right-left),y2:bottom,stroke:'#203b31','stroke-dasharray':'5 5','stroke-width':2});
+  addSvg(svg,'line',{x1:left+index*(right-left)/100,y1:top,x2:left+index*(right-left)/100,y2:bottom,stroke:'#8d4b24','stroke-width':2});
+  for(const [x,label] of [[left,'0%'],[(left+right)/2,'50%'],[right,'100%']]){const tick=addSvg(svg,'text',{x,y:225,'text-anchor':'middle',fill:'#5e6e63','font-size':12});tick.textContent=label}
+}
+document.querySelector('#thresholdSlider').addEventListener('input',renderSweep);
+async function loadDashboard(){
+  try{
+    const endpoints=['/api/meta','/api/baselines','/api/threshold/sweep','/api/model/comparison','/api/cost/sensitivity'];
+    const responses=await Promise.all(endpoints.map(url=>apiFetch(url)));
+    if(responses.some(response=>!response.ok))throw new Error('Analysis is temporarily unavailable.');
+    const [meta,baselines,sweep,comparison,sensitivity]=await Promise.all(responses.map(response=>response.json()));
+    const chosen=baselines.validation.selected, nobody=baselines.validation.flag_nobody, everybody=baselines.validation.flag_everybody;
+    const test=baselines.test_selected, selected=sweep.selected_threshold;
+    document.querySelector('#keyModel').textContent=comparison.selected_model;
+    document.querySelector('#keyThreshold').textContent=`${(selected*100).toFixed(0)}%`;
+    document.querySelector('#keyCost').textContent=chosen.cost_per_record.toFixed(0);
+    document.querySelector('#keyMistakes').textContent=`${numberFormat(test.false_positives)} / ${numberFormat(test.false_negatives)}`;
+    document.querySelector('#baselineSummary').textContent=`On validation data, the chosen rule costs ${numberFormat(chosen.cost)} assumed units (${chosen.cost_per_record.toFixed(1)} per record). Flag nobody: ${numberFormat(nobody.cost)}; flag everybody: ${numberFormat(everybody.cost)}; use 50%: ${numberFormat(baselines.validation.standard_050.cost)}. Estimated savings versus flag nobody: ${numberFormat(nobody.savings_vs_selected)} (${nobody.savings_percent.toFixed(1)}%). These are estimates under assumed costs.`;
+    dashboard.sweep=sweep.rows;dashboard.selected=selected;document.querySelector('#thresholdSlider').value=Math.round(selected*100);renderSweep();
+    const tbody=document.querySelector('#modelEvidenceRows');tbody.replaceChildren();
+    for(const model of comparison.models){const row=document.createElement('tr');if(model.name===comparison.selected_model)row.className='selected-row';const values=[model.name,`${model.metrics.pr_auc.toFixed(3)} (${model.confidence_intervals.pr_auc.map(v=>v.toFixed(3)).join('–')})`,`${model.metrics.roc_auc.toFixed(3)} (${model.confidence_intervals.roc_auc.map(v=>v.toFixed(3)).join('–')})`,model.metrics.brier_score.toFixed(3),`${(model.metrics.recall*100).toFixed(1)}%`,`${(model.metrics.precision*100).toFixed(1)}%`,numberFormat(model.metrics.business_cost)];for(const value of values){const cell=document.createElement('td');cell.textContent=value;row.append(cell)}tbody.append(row)}
+    const difference=comparison.paired_difference;document.querySelector('#modelDifference').textContent=`Selected by minimum validation cost: ${comparison.selected_model}. Paired bootstrap interval for its PR-AUC difference versus ${difference.compared_with}: ${difference.selected_minus_best_pr_auc_ci.map(v=>v.toFixed(3)).join(' to ')} (500 resamples). An interval crossing zero does not establish a ranking difference.`;
+    const sensitivityBody=document.querySelector('#sensitivityRows'),chart=document.querySelector('#sensitivityChart');sensitivityBody.replaceChildren();chart.replaceChildren();
+    const maxSensitivityCost=Math.max(...sensitivity.rows.map(item=>item.business_cost));
+    for(const item of sensitivity.rows){const row=document.createElement('tr');for(const value of [`${item.fn_to_fp_ratio}:1`,`${(item.threshold*100).toFixed(0)}%`,numberFormat(item.false_positives),numberFormat(item.false_negatives),numberFormat(item.business_cost)]){const cell=document.createElement('td');cell.textContent=value;row.append(cell)}sensitivityBody.append(row);for(const [labelText,width,className,valueText] of [[`${item.fn_to_fp_ratio}:1 threshold`,item.threshold*100,'threshold',`${(item.threshold*100).toFixed(0)}%`],[`${item.fn_to_fp_ratio}:1 cost`,item.business_cost/maxSensitivityCost*100,'cost',numberFormat(item.business_cost)]]){const bar=document.createElement('div');bar.className='sensitivity-row';const label=document.createElement('span');label.textContent=labelText;const track=document.createElement('div');track.className='sensitivity-track';const fill=document.createElement('i');fill.className=className;fill.style.width=`${width}%`;track.append(fill);const value=document.createElement('strong');value.textContent=valueText;bar.append(label,track,value);chart.append(bar)}}
+    document.querySelector('#theoryThreshold').textContent=`For calibrated probabilities, the theoretical threshold under the default costs is ${(meta.assumed_costs.false_positive/(meta.assumed_costs.false_positive+meta.assumed_costs.false_negative)*100).toFixed(1)}%; the observed validation optimum is ${(selected*100).toFixed(0)}%. Sampling variation and calibration can explain a gap.`;
+  }catch(error){document.querySelector('#baselineSummary').textContent=`${error.message} Please reload the page.`}
+}
+loadDashboard();
+async function loadReliability(){
+  try{
+    const responses=await Promise.all(['/api/calibration','/api/fairness'].map(url=>apiFetch(url)));
+    if(responses.some(response=>!response.ok))throw new Error('Reliability checks are unavailable.');
+    const [calibration,fairness]=await Promise.all(responses.map(response=>response.json()));
+    const test=calibration.test;
+    document.querySelector('#calibrationEvidence').textContent=`On held-out test records, Brier score is ${test.brier_score.toFixed(3)} versus ${test.training_rate_baseline_brier.toFixed(3)} for giving everyone the training default rate. The ten-band average calibration gap is ${(test.expected_calibration_error*100).toFixed(1)} percentage points. This check does not establish accuracy for today's customers.`;
+    const chart=document.querySelector('#calibrationChart');chart.replaceChildren();
+    for(const bin of test.bins){const row=document.createElement('div');row.className='calibration-row';const label=document.createElement('span');label.textContent=`${(bin.range[0]*100).toFixed(0)}–${(bin.range[1]*100).toFixed(0)}%`;const bars=document.createElement('div');bars.className='calibration-bars';for(const [value,type] of [[bin.mean_probability,'predicted'],[bin.observed_default_rate,'observed']]){const bar=document.createElement('i');bar.className=type;bar.style.width=`${Math.max(0,Math.min(100,value*100))}%`;bars.append(bar)}const value=document.createElement('small');value.textContent=`${(bin.mean_probability*100).toFixed(0)} / ${(bin.observed_default_rate*100).toFixed(0)}%`;row.append(label,bars,value);chart.append(row)}
+    const tbody=document.querySelector('#fairnessRows');tbody.replaceChildren();for(const [category,groups] of Object.entries(fairness.groups)){for(const group of groups){const row=document.createElement('tr');for(const value of [`${category}: ${group.group.replaceAll('_',' ')}`,numberFormat(group.count),group.recall===null?'—':`${(group.recall*100).toFixed(1)}%`,group.false_positive_rate===null?'—':`${(group.false_positive_rate*100).toFixed(1)}%`,`${(group.flag_rate*100).toFixed(1)}%`]){const cell=document.createElement('td');cell.textContent=value;row.append(cell)}tbody.append(row)}}
+  }catch(error){document.querySelector('#calibrationEvidence').textContent=error.message}
+}
+loadReliability();
+const publicCostForm=document.querySelector('#publicCostForm');
+publicCostForm.addEventListener('submit',async event=>{
+  event.preventDefault();const values=Object.fromEntries([...new FormData(publicCostForm)].map(([key,value])=>[key,Number(value)]));const output=document.querySelector('#costEvidenceResult');
+  try{const response=await fetch(`/api/cost/optimal?c_fp=${encodeURIComponent(values.false_positive_cost)}&c_fn=${encodeURIComponent(values.false_negative_cost)}`);if(!response.ok)throw new Error('Enter positive costs of at most 100 million units.');const result=await response.json();document.querySelector('#matrixFp').textContent=numberFormat(values.false_positive_cost);document.querySelector('#matrixFn').textContent=numberFormat(values.false_negative_cost);output.textContent=`At these assumptions, the lowest validation cost occurs at ${(result.optimal_threshold*100).toFixed(0)}%. False alarms: ${numberFormat(result.optimized_validation.false_positives)}; missed defaults: ${numberFormat(result.optimized_validation.false_negatives)}; total cost: ${numberFormat(result.optimized_validation.business_cost)} assumed units. Estimated savings versus 50%: ${numberFormat(result.estimated_cost_reduction)}. The deployed decision rule stays unchanged.`;}catch(error){output.textContent=error.message}
+});
+document.querySelector('#resetCosts').addEventListener('click',()=>{publicCostForm.elements.false_positive_cost.value=2000;publicCostForm.elements.false_negative_cost.value=20000;publicCostForm.requestSubmit()});
