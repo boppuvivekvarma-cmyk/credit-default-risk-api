@@ -12,7 +12,24 @@ Source: https://github.com/boppuvivekvarma-cmyk/credit-default-risk-api
 
 Source: [Yeh, *Default of Credit Card Clients*, UCI Machine Learning Repository](https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients), CC BY 4.0. It has 30,000 historical Taiwan records; 6,636 (22.12%) have next-month default. The workbook is read with `pandas.read_excel(..., header=1, engine='xlrd')`. Its original ID is excluded from the model. Six months are available, but this demonstrator uses the three most recent months to keep the record view concise. Sex, age, marital status, and education are excluded from prediction; some are used for aggregate auditing after selection. Bill and payment amounts are NT dollars in the source. **Cost units are hypothetical, not currency.**
 
-## Measured result
+## Two six-month checking options
+
+The main page now offers **Dataset ID** and **Enter six months**. Both use the same separately trained `model_6month.pkl` pipeline. Dataset ID looks up an original UCI ID (1–30,000) from a read-only SQLite file and scores its six-month inputs live; ID is never a feature. The manual option accepts a credit limit and six bill and six payment amounts. It sends them to `POST /six-month/predict` for calculation and does not save them. Both return an estimated next-month default probability and the cost-based review flag. They do **not** return an official credit score.
+
+The six-month model omits repayment-status codes because a person usually cannot infer those codes reliably from bill and payment amounts alone. Its measured ranking performance is lower than the earlier three-month model that used those codes. This limitation is visible on the page. Amounts in the UCI source are NT dollars; a current person's amounts in another currency or market are not directly comparable. This remains a classroom demonstration rather than a customer banking service.
+
+| Six-month model metric | Validation | Held-out test |
+| --- | ---: | ---: |
+| Selected classifier | Random Forest | Random Forest |
+| Review threshold | 11% | 11% (frozen) |
+| PR-AUC | 0.4553 | 0.4591 |
+| ROC-AUC | 0.7352 | 0.7329 |
+| Default recall | 93.0% | 93.4% |
+| Assumed total cost | 8,750,000 | 8,674,000 |
+
+Six-month test confusion matrix: `[[1216, 3457], [88, 1239]]`. The low accuracy at the cost rule (40.9%) reflects many false alarms under the assumed 10:1 missed-default cost. The earlier three-month model and its analysis remain accessible in the project-evidence section and through the original API endpoints.
+
+## Earlier three-month model result
 
 Fixed seed 42, stratified 18,000/6,000/6,000 train/validation/test split. Four classifiers share the splits and training-only preprocessing. Each gets a two-candidate, three-fold training cross-validation search for PR-AUC. Model and threshold are selected on validation cost; test is evaluated once afterward. The chosen model is **Gradient Boosting** with a **9% review threshold** on a 0.00–1.00 grid at 0.01 steps. It is chosen for minimum validation cost under the assumptions below; Random Forest has slightly higher validation PR-AUC, and the paired bootstrap interval does not establish a ranking difference.
 
@@ -43,11 +60,12 @@ With the virtual environment activated and the UCI workbook at the project root 
 ```powershell
 python -m pip install -r requirements.txt
 python train_model.py
+python train_model.py --six-month
 python -m pytest -q tests/test_project.py
 python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-Open `http://127.0.0.1:8000/` for the app and `http://127.0.0.1:8000/docs` for Swagger. Training generates `model.pkl` (pipeline, threshold, scores and metadata), `model_metadata.json` (readable summary), and `demo_profiles.sqlite3` (anonymous demo inputs). The API loads the saved model once; it does not retrain at startup. The raw workbook is not committed to the public repository; download it from the UCI source when retraining elsewhere.
+Open `http://127.0.0.1:8000/` for the app and `http://127.0.0.1:8000/docs` for Swagger. The first training command regenerates `model.pkl`, `model_metadata.json`, and `demo_profiles.sqlite3` for the earlier study. The second generates `model_6month.pkl`, `model_6month_metadata.json`, and `six_month_records.sqlite3` for the two new options. The API loads both saved models once; it does not retrain at startup. The raw workbook is not committed to the public repository; download it from the UCI source when retraining elsewhere.
 
 Example API calls:
 
@@ -61,9 +79,11 @@ Invoke-RestMethod http://127.0.0.1:8000/predict -Method Post -ContentType 'appli
 
 ## Application and API
 
-The page leads with the selected decision rule, threshold slider, assumed cost matrix, model comparison with bootstrap intervals, sensitivity, reliability and descriptive group checks. A separate sample browser loads one of 6,000 held-out historical input records at random or by anonymous demo ID; it can also show three hand-picked examples. The ID only locates the record; the trained model computes its result from recorded features. It never shows a visitor's personal account.
+The page leads with the two six-month options. The earlier three-month decision rule, threshold slider, cost matrix, model comparison, sensitivity, reliability and descriptive group checks remain in an expandable research section. The original sample browser remains in the code for compatibility with its API but is hidden from the main page. Dataset ID lookup uses six months and never shows a visitor's personal account.
 
 Existing routes remain: `/health`, `/model-info`, `/predict`, `/optimize-threshold`, `/assessment`, `/demo-profiles`, `/demo-profiles/{id}`, `/demo-records/random`, `/demo-records/{id}`, and `/docs`. New evidence routes: `/api/meta`, `/api/model/comparison`, `/api/threshold/sweep`, `/api/cost/optimal`, `/api/cost/sensitivity`, `/api/baselines`, `/api/calibration`, `/api/importance`, and `/api/fairness`. `/predict` has basic per-process rate limiting. The app is same-origin, so cross-origin browser calls are intentionally not enabled. `/assessment` needs `DATABASE_URL` for durable PostgreSQL storage on Render; otherwise Render returns a prediction with `record_saved: false`.
+
+New six-month routes: `GET /six-month/model-info`, `GET /six-month/by-id/{dataset_id}`, and `POST /six-month/predict`. The last two use the same saved pipeline and threshold. Manual six-month requests are not inserted into the assessment database.
 
 The [analysis notebook](notebooks/analysis.ipynb) reads the saved artifact and plots the validation threshold tradeoff. The page retries initial API requests while a sleeping Render instance wakes; no external uptime ping is configured. The raw dataset is not in Git, so retraining requires the licensed workbook from UCI.
 

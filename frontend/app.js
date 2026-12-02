@@ -200,10 +200,6 @@ async function loadDashboard(){
     document.querySelector('#keyThreshold').textContent=`${(selected*100).toFixed(0)}%`;
     document.querySelector('#keyCost').textContent=chosen.cost_per_record.toFixed(0);
     document.querySelector('#keyMistakes').textContent=`${numberFormat(test.false_positives)} / ${numberFormat(test.false_negatives)}`;
-    document.querySelector('#heroModel').textContent=comparison.selected_model;
-    document.querySelector('#heroThreshold').textContent=`${(selected*100).toFixed(0)}%`;
-    document.querySelector('#heroRecall').textContent=`${(comparison.models.find(model=>model.name===comparison.selected_model).metrics.recall*100).toFixed(1)}%`;
-    document.querySelector('#heroCost').textContent=`${numberFormat(chosen.cost_per_record)} units`;
     document.querySelector('#baselineSummary').textContent=`On validation data, the chosen rule costs ${numberFormat(chosen.cost)} assumed units (${chosen.cost_per_record.toFixed(1)} per record). Flag nobody: ${numberFormat(nobody.cost)}; flag everybody: ${numberFormat(everybody.cost)}; use 50%: ${numberFormat(baselines.validation.standard_050.cost)}. Estimated savings versus flag nobody: ${numberFormat(nobody.savings_vs_selected)} (${nobody.savings_percent.toFixed(1)}%). These are estimates under assumed costs.`;
     dashboard.sweep=sweep.rows;dashboard.selected=selected;document.querySelector('#thresholdSlider').value=Math.round(selected*100);renderSweep();
     const tbody=document.querySelector('#modelEvidenceRows');tbody.replaceChildren();
@@ -235,3 +231,61 @@ publicCostForm.addEventListener('submit',async event=>{
   try{const response=await fetch(`/api/cost/optimal?c_fp=${encodeURIComponent(values.false_positive_cost)}&c_fn=${encodeURIComponent(values.false_negative_cost)}`);if(!response.ok)throw new Error('Enter positive costs of at most 100 million units.');const result=await response.json();document.querySelector('#matrixFp').textContent=numberFormat(values.false_positive_cost);document.querySelector('#matrixFn').textContent=numberFormat(values.false_negative_cost);output.textContent=`At these assumptions, the lowest validation cost occurs at ${(result.optimal_threshold*100).toFixed(0)}%. False alarms: ${numberFormat(result.optimized_validation.false_positives)}; missed defaults: ${numberFormat(result.optimized_validation.false_negatives)}; total cost: ${numberFormat(result.optimized_validation.business_cost)} assumed units. Estimated savings versus 50%: ${numberFormat(result.estimated_cost_reduction)}. The deployed decision rule stays unchanged.`;}catch(error){output.textContent=error.message}
 });
 document.querySelector('#resetCosts').addEventListener('click',()=>{publicCostForm.elements.false_positive_cost.value=2000;publicCostForm.elements.false_negative_cost.value=20000;publicCostForm.requestSubmit()});
+
+const datasetPanel=document.querySelector('#datasetPanel'),manualPanel=document.querySelector('#manualPanel');
+const datasetTab=document.querySelector('#chooseDataset'),manualTab=document.querySelector('#chooseManual');
+function chooseSixOption(manual){
+  datasetTab.setAttribute('aria-selected',String(!manual));
+  manualTab.setAttribute('aria-selected',String(manual));
+  datasetPanel.classList.toggle('hidden',manual);
+  manualPanel.classList.toggle('hidden',!manual);
+  document.querySelector('#sixMonthError').classList.add('hidden');
+  document.querySelector('#sixMonthResult').classList.add('hidden');
+}
+datasetTab.addEventListener('click',()=>chooseSixOption(false));
+manualTab.addEventListener('click',()=>chooseSixOption(true));
+const sixMonthFields=document.querySelector('#sixMonthFields');
+for(let month=1;month<=6;month++){
+  const datasetMonth=7-month;
+  const row=document.createElement('div');row.className='six-month-row';
+  const heading=document.createElement('h4');heading.textContent=`Month ${month}${month===6?' · most recent':''}`;row.append(heading);
+  const fields=document.createElement('div');
+  for(const [label,key,min] of [['Bill amount',`BILL_AMT${datasetMonth}`,-1000000000],['Amount paid',`PAY_AMT${datasetMonth}`,0]]){
+    const wrapper=document.createElement('label');wrapper.textContent=label+' (NT$)';
+    const input=document.createElement('input');input.type='number';input.name=key;input.min=String(min);input.max='1000000000';input.step='any';input.required=true;
+    wrapper.append(input);fields.append(wrapper);
+  }
+  row.append(fields);sixMonthFields.append(row);
+}
+function showSixError(message){const target=document.querySelector('#sixMonthError');target.textContent=message;target.classList.remove('hidden')}
+function showSixResult(result,features,title){
+  document.querySelector('#sixMonthError').classList.add('hidden');
+  document.querySelector('#sixResultTitle').textContent=title;
+  document.querySelector('#sixResultProbability').textContent=`${(result.estimated_default_probability*100).toFixed(1)}%`;
+  document.querySelector('#sixResultDecision').textContent=result.decision==='flag_for_review'?'This record is flagged for review under the project’s assumed costs.':'This record is not flagged under the project’s assumed costs.';
+  document.querySelector('#sixResultThreshold').textContent=`Six-month model: ${result.model_name}. Review threshold: ${(result.decision_threshold*100).toFixed(0)}%. This is an educational estimate, not an official credit score.`;
+  const history=document.querySelector('#sixResultHistory');history.replaceChildren();
+  const headers=document.createElement('div');headers.className='six-history-row six-history-head';for(const text of ['Month','Bill (NT$)','Paid (NT$)']){const span=document.createElement('span');span.textContent=text;headers.append(span)}history.append(headers);
+  for(let month=1;month<=6;month++){const datasetMonth=7-month;const row=document.createElement('div');row.className='six-history-row';for(const value of [`Month ${month}`,numberFormat(features[`BILL_AMT${datasetMonth}`]),numberFormat(features[`PAY_AMT${datasetMonth}`])]){const span=document.createElement('span');span.textContent=value;row.append(span)}history.append(row)}
+  document.querySelector('#sixMonthResult').classList.remove('hidden');
+  document.querySelector('#sixMonthResult').scrollIntoView({behavior:'smooth',block:'start'});
+}
+document.querySelector('#datasetIdForm').addEventListener('submit',async event=>{
+  event.preventDefault();const button=event.currentTarget.querySelector('button');const id=Number(document.querySelector('#datasetId').value);
+  if(!Number.isInteger(id)||id<1||id>30000){showSixError('Enter a dataset ID from 1 to 30,000.');return}
+  button.disabled=true;button.textContent='Checking…';
+  try{const response=await apiFetch(`/six-month/by-id/${id}`);if(!response.ok)throw new Error('That dataset ID could not be loaded.');const result=await response.json();showSixResult(result,result.features,`Historical dataset ID ${id}`)}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Check this record'}
+});
+document.querySelector('#sixMonthForm').addEventListener('submit',async event=>{
+  event.preventDefault();const button=event.currentTarget.querySelector('button');
+  const features=Object.fromEntries([...new FormData(event.currentTarget)].map(([key,value])=>[key,Number(value)]));
+  button.disabled=true;button.textContent='Estimating…';
+  try{const response=await apiFetch('/six-month/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});if(!response.ok)throw new Error('Check the amounts and try again.');const result=await response.json();showSixResult(result,features,'Entered six-month details')}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Estimate default risk'}
+});
+apiFetch('/six-month/model-info').then(response=>{if(!response.ok)throw new Error('Model details unavailable');return response.json()}).then(info=>{
+  document.querySelector('#heroModel').textContent=info.model_name+' six-month model';
+  document.querySelector('#heroThreshold').textContent=`${(info.threshold*100).toFixed(0)}%`;
+  document.querySelector('#heroRecall').textContent=`${(info.validation_metrics.recall*100).toFixed(1)}%`;
+  document.querySelector('#heroCost').textContent=`${numberFormat(info.validation_metrics.business_cost/info.split_sizes.validation)} units`;
+  document.querySelector('#sixModelEvidence').textContent=`Measured six-month model: ${info.model_name}. Validation PR-AUC ${info.validation_metrics.pr_auc.toFixed(3)}; held-out test PR-AUC ${info.test_metrics.pr_auc.toFixed(3)}; threshold ${(info.threshold*100).toFixed(0)}%. This bills-and-payments-only model has less predictive information than the earlier repayment-status model.`;
+}).catch(()=>{document.querySelector('#sixModelEvidence').textContent='Six-month model details are temporarily unavailable.'});

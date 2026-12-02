@@ -60,3 +60,19 @@ def test_evidence_routes_match_saved_artifact():
     assert client.get('/api/fairness').json()['groups']['age'][0]['flag_rate'] >= 0
     assert client.get('/api/meta').json()['split_sizes']['test'] == 6000
     assert client.get('/methodology').status_code == 200
+
+
+def test_six_month_id_and_entered_details_use_same_model():
+    client = TestClient(app)
+    historical = client.get('/six-month/by-id/1')
+    assert historical.status_code == 200
+    record = historical.json()
+    assert 'default payment next month' not in record
+    assert 'ID' not in record['features']
+    entered = client.post('/six-month/predict', json={'features': record['features']})
+    assert entered.status_code == 200
+    assert entered.json()['estimated_default_probability'] == record['estimated_default_probability']
+    assert entered.json()['decision_threshold'] == record['decision_threshold']
+    assert client.get('/six-month/by-id/30001').status_code == 422
+    assert client.post('/six-month/predict', json={'features': {'LIMIT_BAL': 1000}}).status_code == 422
+    assert client.get('/six-month/model-info').json()['split_sizes']['test'] == 6000

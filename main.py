@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from train_model import RAW, optimize_threshold, evaluate
+from train_model import RAW, SIX_RAW, optimize_threshold, evaluate
 
 MODEL_PATH = Path(__file__).resolve().parent / 'model.pkl'
 if not MODEL_PATH.is_file():
@@ -22,12 +22,17 @@ ARTIFACT = joblib.load(MODEL_PATH)
 if 'pipeline' not in ARTIFACT or 'threshold' not in ARTIFACT:
     raise RuntimeError('model.pkl is missing the trained pipeline or threshold; run train_model.py')
 app = FastAPI(title='Credit Default Risk Prediction with Cost-Sensitive Decisions')
+SIX_MODEL_PATH = Path(__file__).resolve().parent / 'model_6month.pkl'
+if not SIX_MODEL_PATH.is_file():
+    raise RuntimeError('model_6month.pkl is missing; run python train_model.py --six-month')
+SIX_ARTIFACT = joblib.load(SIX_MODEL_PATH)
 PREDICT_CALLS = defaultdict(deque)
 FRONTEND = Path(__file__).resolve().parent / 'frontend'
 app.mount('/static', StaticFiles(directory=FRONTEND), name='static')
 DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
 LOCAL_DATABASE = Path(__file__).resolve().parent / 'assessments.sqlite3'
 DEMO_DATABASE = Path(__file__).resolve().parent / 'demo_profiles.sqlite3'
+SIX_DATABASE = Path(__file__).resolve().parent / 'six_month_records.sqlite3'
 PERSISTENT_STORAGE = bool(DATABASE_URL)
 
 def database_connection():
@@ -68,6 +73,57 @@ class CostRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     false_positive_cost: float = Field(default=2000, gt=0, le=100000000)
     false_negative_cost: float = Field(default=20000, gt=0, le=100000000)
+
+class SixMonthRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    features: dict[str, float]
+
+def six_month_score(features):
+    missing = set(SIX_RAW) - set(features)
+    extra = set(features) - set(SIX_RAW)
+    if missing or extra:
+        raise HTTPException(422, detail={'missing': sorted(missing), 'unexpected': sorted(extra)})
+    if not all(math.isfinite(value) for value in features.values()):
+        raise HTTPException(422, detail='All values must be finite')
+    if features['LIMIT_BAL'] <= 0 or features['LIMIT_BAL'] > 1000000000:
+        raise HTTPException(422, detail='Credit limit must be positive and at most one billion')
+    if any(features[f'PAY_AMT{i}'] < 0 for i in range(1, 7)):
+        raise HTTPException(422, detail='Payment amounts cannot be negative')
+    if any(abs(features[f'BILL_AMT{i}']) > 1000000000 or features[f'PAY_AMT{i}'] > 1000000000
+           for i in range(1, 7)):
+        raise HTTPException(422, detail='Amounts must be within one billion')
+    row = pd.DataFrame([{column: features[column] for column in SIX_RAW}])
+    probability = float(SIX_ARTIFACT['pipeline'].predict_proba(row)[0, 1])
+    flagged = probability >= SIX_ARTIFACT['threshold']
+    return {'estimated_default_probability': probability, 'decision_threshold': SIX_ARTIFACT['threshold'],
+            'decision': 'flag_for_review' if flagged else 'no_flag',
+            'model_name': SIX_ARTIFACT['model_name'], 'model_version': SIX_ARTIFACT['model_version'],
+            'note': 'Educational estimate from historical Taiwan data; not a credit score or lending decision'}
+
+@app.get('/six-month/model-info')
+def six_month_model_info():
+    return {key: SIX_ARTIFACT[key] for key in ('model_name', 'model_version', 'feature_names',
+            'engineered_features', 'threshold', 'validation_metrics', 'test_metrics',
+            'test_at_050', 'test_calibration', 'model_comparison', 'split_sizes')}
+
+@app.post('/six-month/predict')
+def six_month_predict(request: SixMonthRequest):
+    return {'source': 'entered_six_month_details', **six_month_score(request.features)}
+
+@app.get('/six-month/by-id/{dataset_id}')
+def six_month_by_id(dataset_id: int):
+    if dataset_id < 1 or dataset_id > 30000:
+        raise HTTPException(422, detail='Dataset ID must be between 1 and 30000')
+    if not SIX_DATABASE.is_file():
+        raise HTTPException(503, detail='Historical record database is unavailable')
+    with sqlite3.connect(f'file:{SIX_DATABASE.as_posix()}?mode=ro', uri=True) as connection:
+        row = connection.execute('SELECT features_json FROM historical_records WHERE dataset_id = ?',
+                                 (dataset_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail='Dataset ID not found')
+    features = json.loads(row[0])
+    return {'source': 'historical_uci_record', 'dataset_id': dataset_id,
+            'features': features, **six_month_score(features)}
 
 def score(features):
     missing=set(RAW)-set(features)

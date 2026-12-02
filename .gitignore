@@ -8,6 +8,7 @@ postman/
 *.log
 *.sqlite3
 !demo_profiles.sqlite3
+!six_month_records.sqlite3
 *.xls
 *.xlsx
 cardlens.ipynb

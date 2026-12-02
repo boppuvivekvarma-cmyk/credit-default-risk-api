@@ -4,8 +4,11 @@
 !main.py
 !train_model.py
 !model.pkl
+!model_6month.pkl
 !model_metadata.json
+!model_6month_metadata.json
 !demo_profiles.sqlite3
+!six_month_records.sqlite3
 !frontend
 !frontend/**
 !docs
