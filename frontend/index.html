@@ -4,19 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f8f6">
-  <title>ClearPath | Understand a payment pattern</title>
-  <link rel="stylesheet" href="/static/styles.css?v=7">
-  <script src="/static/app.js?v=7" defer></script>
+  <title>ClearPath | Credit default decisions</title>
+  <link rel="stylesheet" href="/static/styles.css?v=8">
+  <script src="/static/app.js?v=8" defer></script>
 </head>
 <body>
   <header class="site-header"><a class="brand" href="/" aria-label="ClearPath home"><span class="brand-mark">C</span><span>ClearPath</span></a><span class="header-note">Credit risk demonstration</span></header>
   <main>
     <section class="hero" aria-labelledby="page-title">
-      <p class="eyebrow">A simple look at repayment patterns</p>
-      <h1 id="page-title">Understand what a payment history can show.</h1>
-      <p class="hero-copy">Explore a historical payment record and see how our project model responds. There are no financial details to fill in.</p>
-      <a class="button primary" href="#keyResult">See the project result <span aria-hidden="true">→</span></a>
-      <p class="hero-footnote">6,000 held-out sample records · No personal details requested</p>
+      <div class="hero-message"><p class="eyebrow">Credit default risk · measured results</p><h1 id="page-title">When should a credit record be flagged for review?</h1><p class="hero-copy">We compared four models, then chose a review rule that reduces assumed costs from missed defaults and false alarms. Explore the measured tradeoff below.</p><div class="hero-actions"><a class="button primary" href="#thresholdExplorer">Explore the threshold <span aria-hidden="true">→</span></a><a class="hero-secondary" href="#examples">Try a sample record</a></div><p class="hero-footnote">UCI historical data · 30,000 records · Educational project</p></div>
+      <div class="hero-result" aria-label="Measured project outcome"><p class="hero-result-label">Selected review rule</p><strong id="heroThreshold">—</strong><span class="hero-result-rule">threshold for the <span id="heroModel">selected model</span></span><div class="hero-result-divider"></div><div class="hero-result-facts"><div><span>Defaults caught on validation</span><strong id="heroRecall">—</strong></div><div><span>Assumed cost per validation record</span><strong id="heroCost">—</strong></div></div><p class="hero-result-foot">This rule is based on hypothetical costs. It is not a bank lending decision.</p></div>
     </section>
     <div class="notice" role="note"><strong>These are sample records, not your account.</strong><span>They come from an older public dataset. This demonstration does not give a credit score or make a lending decision.</span></div>
     <section id="keyResult" class="evidence-panel" aria-labelledby="key-title">

@@ -200,6 +200,10 @@ async function loadDashboard(){
     document.querySelector('#keyThreshold').textContent=`${(selected*100).toFixed(0)}%`;
     document.querySelector('#keyCost').textContent=chosen.cost_per_record.toFixed(0);
     document.querySelector('#keyMistakes').textContent=`${numberFormat(test.false_positives)} / ${numberFormat(test.false_negatives)}`;
+    document.querySelector('#heroModel').textContent=comparison.selected_model;
+    document.querySelector('#heroThreshold').textContent=`${(selected*100).toFixed(0)}%`;
+    document.querySelector('#heroRecall').textContent=`${(comparison.models.find(model=>model.name===comparison.selected_model).metrics.recall*100).toFixed(1)}%`;
+    document.querySelector('#heroCost').textContent=`${numberFormat(chosen.cost_per_record)} units`;
     document.querySelector('#baselineSummary').textContent=`On validation data, the chosen rule costs ${numberFormat(chosen.cost)} assumed units (${chosen.cost_per_record.toFixed(1)} per record). Flag nobody: ${numberFormat(nobody.cost)}; flag everybody: ${numberFormat(everybody.cost)}; use 50%: ${numberFormat(baselines.validation.standard_050.cost)}. Estimated savings versus flag nobody: ${numberFormat(nobody.savings_vs_selected)} (${nobody.savings_percent.toFixed(1)}%). These are estimates under assumed costs.`;
     dashboard.sweep=sweep.rows;dashboard.selected=selected;document.querySelector('#thresholdSlider').value=Math.round(selected*100);renderSweep();
     const tbody=document.querySelector('#modelEvidenceRows');tbody.replaceChildren();
