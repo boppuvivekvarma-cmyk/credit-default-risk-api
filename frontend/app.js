@@ -52,7 +52,7 @@ async function loadProfiles(){
     savedThreshold=comparisonProfiles[0].decision_threshold;
     displayedThreshold=savedThreshold;
     renderComparison();
-  }catch(err){list.textContent=err.message}
+  }catch(err){if(!list.children.length)list.textContent=err.message;document.querySelector('#comparisonCards').textContent='Comparison is unavailable right now.'}
 }
 async function showProfile(id,button){
   button.disabled=true;button.textContent='Loading…';errorBox.classList.add('hidden');
@@ -60,12 +60,16 @@ async function showProfile(id,button){
     const response=await fetch(`/demo-profiles/${encodeURIComponent(id)}`);
     if(!response.ok)throw new Error('This example could not be loaded. Please try again.');
     const result=await response.json();
-    document.querySelector('#exampleTitle').textContent=result.title.toLowerCase();
+    document.querySelector('#exampleTitle').textContent=result.title;
     document.querySelector('#probability').textContent=`${(result.default_probability*100).toFixed(1)}%`;
-    document.querySelector('#decisionText').textContent=result.predicted_class?'This record is flagged for review under the project’s cost rule.':'This record is not flagged under the project’s cost rule.';
-    document.querySelector('#riskTitle').textContent=result.predicted_class?'Pattern flagged for review':'No review flag';
-    document.querySelector('#riskDescription').textContent=result.predicted_class?'The recorded pattern is above the illustrative review threshold. Many historical non-default records are flagged too.':'The recorded pattern is below the illustrative review threshold. This does not guarantee future repayment.';
-    document.querySelector('#thresholdText').textContent=`Review threshold: ${(result.decision_threshold*100).toFixed(1)}%. It reflects hypothetical costs for missed defaults and false alarms.`;
+    document.querySelector('#decisionText').textContent=result.predicted_class?'The project model would flag this sample for a closer look.':'The project model would not flag this sample for review.';
+    document.querySelector('#riskTitle').textContent=result.predicted_class?'A closer look suggested':'No review flag';
+    document.querySelector('#riskDescription').textContent=result.predicted_class?'This flag is based on a project rule. Some records that did not default may also be flagged.':'This result does not guarantee that a future payment will be made.';
+    document.querySelector('#thresholdText').textContent=`The project review threshold is ${(result.decision_threshold*100).toFixed(1)}%.`;
+    const steps=document.querySelector('#nextSteps');steps.replaceChildren();
+    const delayed=payKeys.filter(key=>result.features[key]>0).length;
+    const advice=delayed?['Check whether any recent payment was late or missed.','Compare the amount due with the amount paid on each statement.','If you need help with a real account, contact your bank directly.']:['Check that the latest statement and payment match.','Keep an eye on upcoming payment dates.','Use your bank’s own account information for any personal decision.'];
+    for(const item of advice){const li=document.createElement('li');li.textContent=item;steps.append(li)}
     drawChart(result.features);
     document.querySelector('#results').classList.remove('hidden');
     document.querySelector('#results').scrollIntoView({behavior:'smooth',block:'start'});
@@ -73,10 +77,6 @@ async function showProfile(id,button){
   finally{button.disabled=false;button.textContent='View this example'}
 }
 loadProfiles();
-document.querySelector('#openCostExplorer').addEventListener('click',()=>{
-  document.querySelector('#modelDetails').open=true;
-  document.querySelector('#costForm').scrollIntoView({behavior:'smooth',block:'center'});
-});
 
 async function loadModelInfo(){
   const target=document.querySelector('#modelComparison');

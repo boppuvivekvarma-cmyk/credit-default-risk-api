@@ -1,62 +1,50 @@
 <!doctype html>
-
 <html lang="en">
-
 <head>
-
   <meta charset="utf-8">
-
   <meta name="viewport" content="width=device-width, initial-scale=1">
-
-  <meta name="theme-color" content="#10243a">
-
-  <title>ClearPath | Credit risk explorer</title>
-
-  <link rel="stylesheet" href="/static/styles.css?v=2">
-
-  <script src="/static/app.js?v=2" defer></script>
-
+  <meta name="theme-color" content="#f7f8f6">
+  <title>ClearPath | Understand a payment pattern</title>
+  <link rel="stylesheet" href="/static/styles.css?v=3">
+  <script src="/static/app.js?v=3" defer></script>
 </head>
-
 <body>
-
-  <header class="site-header"><a class="brand" href="/" aria-label="ClearPath home"><span class="brand-mark">C</span> ClearPath</a><span class="header-note">Credit risk explorer</span></header>
-
+  <header class="site-header"><a class="brand" href="/" aria-label="ClearPath home"><span class="brand-mark">C</span><span>ClearPath</span></a><span class="header-note">Credit risk demonstration</span></header>
   <main>
-
     <section class="hero" aria-labelledby="page-title">
-
-      <div><p class="eyebrow">Credit risk model · historical examples</p><h1 id="page-title">See how repayment patterns affect a model result.</h1><p class="hero-copy">Explore anonymized records from the UCI credit-card dataset. Select an example to see its recent bills, payments, and the model’s cost-based review decision. No financial details to enter.</p><div class="hero-tags"><span>Three historical examples</span><span>No account needed</span><span>No personal data requested</span></div><a class="primary-link" href="#examples">Explore examples</a></div>
-
+      <p class="eyebrow">A simple look at repayment patterns</p>
+      <h1 id="page-title">Understand what a payment history can show.</h1>
+      <p class="hero-copy">Choose a historical example to see its recent bills and payments, and how our project model responds. There is nothing to fill in.</p>
+      <a class="button primary" href="#examples">See the examples <span aria-hidden="true">→</span></a>
+      <p class="hero-footnote">Sample records only · No personal details requested</p>
     </section>
-
-    <section class="notice" role="note"><strong>Before you begin</strong><p>This public demonstration uses anonymized historical dataset records selected to show contrasting patterns. They are not representative of all customers and are not your bank records. Its model output is not a credit score, a lending decision, or financial advice.</p></section>
-
+    <div class="notice" role="note"><strong>These are sample records, not your account.</strong><span>They come from an older public dataset. This demonstration does not give a credit score or make a lending decision.</span></div>
     <section id="examples" class="workspace" aria-labelledby="examples-title">
-      <div class="section-heading"><div><p class="eyebrow">From the dataset</p><h2 id="examples-title">Choose a historical example</h2><p>The historical details are preloaded in the demo database. Select a pattern to see how the saved model responds.</p></div></div>
+      <div class="section-heading"><p class="eyebrow">Step 1</p><h2 id="examples-title">Pick a payment history</h2><p>Each example has three months of recorded payment history. Choose one to see its details.</p></div>
       <div id="profileList" class="profile-list" aria-live="polite">Loading examples…</div>
       <p id="profileError" class="form-error hidden" role="alert"></p>
     </section>
-
-    <section id="results" class="results hidden" aria-labelledby="results-title"><div class="section-heading"><div><p class="eyebrow">Historical example</p><h2 id="results-title">Model result for <span id="exampleTitle">this example</span></h2></div><a class="button subtle" href="#examples">Choose another example</a></div><div class="result-grid"><div class="result-card"><span class="card-label">Model-estimated chance of next-month default</span><strong class="big-number" id="probability">—</strong><p id="decisionText"></p><p class="small-note" id="thresholdText"></p></div><div class="result-card"><span class="card-label">How to read this</span><h3 id="riskTitle">—</h3><p id="riskDescription"></p><p class="small-note">The review flag comes from hypothetical error costs. It is not a loan decision or a prediction of what any individual will do.</p></div></div><div class="chart-card"><div class="chart-head"><div><h3>Three-month pattern in this record</h3><p>Compare bills and payments from the selected historical record. Month 3 is the most recent.</p></div><div class="chart-key"><span><i class="bill-dot"></i>Bills</span><span><i class="pay-dot"></i>Payments</span></div></div><div id="historyChart" class="history-chart" role="img" aria-label="Three-month bill and payment chart"></div><div id="lateSummary" class="late-summary"></div></div><p class="result-disclaimer">This is an anonymized historical example from an older dataset. It is not your account and cannot predict any visitor’s personal outcome.</p></section>
-
-    <section class="comparison-panel" id="comparison" aria-labelledby="comparison-title">
-      <div class="section-heading"><div><p class="eyebrow">Compare examples</p><h2 id="comparison-title">Three patterns, one model</h2><p>These records were chosen to illustrate different patterns. They do not represent all customers.</p></div></div>
-      <p id="comparisonPolicy" class="comparison-policy">Loading the saved review rule…</p>
-      <div id="comparisonCards" class="comparison-cards" aria-live="polite">Loading comparison…</div>
-      <p class="small-note">Amounts are shown in the dataset’s units. These records were chosen to illustrate contrasting patterns.</p>
-      <button type="button" class="text-button" id="openCostExplorer">Try different cost assumptions</button>
+    <section id="results" class="results hidden" aria-labelledby="results-title">
+      <div class="section-heading"><p class="eyebrow">Step 2 · Historical example</p><h2 id="results-title"><span id="exampleTitle">Payment history</span></h2><p>Here is what the recorded months show, followed by the model's estimate.</p></div>
+      <div class="result-layout">
+        <div class="chart-card"><div class="chart-head"><div><h3>Bills and payments</h3><p>Month 3 is the most recent. Amounts use the dataset's units.</p></div><div class="chart-key"><span><i class="bill-dot"></i>Bill</span><span><i class="pay-dot"></i>Payment</span></div></div><div id="historyChart" class="history-chart" role="img" aria-label="Three-month bill and payment chart"></div><div id="lateSummary" class="late-summary"></div></div>
+        <div class="result-card"><span class="card-label">Model estimate for the next month</span><strong class="big-number" id="probability">—</strong><p class="probability-caption">Estimated chance of a missed repayment in this historical example</p><div class="decision-box"><h3 id="riskTitle">—</h3><p id="decisionText"></p></div><p class="small-note" id="riskDescription"></p></div>
+      </div>
+      <div class="next-steps"><h3>What would be useful to check?</h3><ul id="nextSteps"></ul><p>For a real account, check its actual statements or speak with your bank. This example cannot tell you your personal risk.</p></div>
+      <a class="back-link" href="#examples">← Choose another example</a>
+      <p class="result-disclaimer">The percentage is a model estimate from an older dataset, not a certainty. The review flag uses assumed project costs and is not a bank decision. <span id="thresholdText"></span></p>
     </section>
-
-    <section class="about" aria-labelledby="about-title"><div><p class="eyebrow">About this model</p><h2 id="about-title">What happens behind the scenes?</h2><p>The API retrieves the selected example from a read-only database and sends its recorded fields to the trained model. Its result is a probability estimate, then an illustrative cost-based threshold decides whether to flag the case for review.</p></div><div class="about-points"><div><strong>01</strong><span>Four classifiers were compared using held-out data.</span></div><div><strong>02</strong><span>The review threshold was selected to reduce assumed costs from missed defaults and false alarms.</span></div><div><strong>03</strong><span>Those costs are hypothetical, and the result is not a real lending decision.</span></div><a href="/docs" target="_blank" rel="noopener noreferrer">Explore the API documentation</a></div></section>
-
-    <section class="model-lab" id="model-lab" aria-labelledby="lab-title"><div class="section-heading"><div><p class="eyebrow">For the curious</p><h2 id="lab-title">Explore the model</h2><p>This section shows measured project results. It is separate from the historical examples above.</p></div></div><details id="modelDetails"><summary>See model comparison and cost analysis</summary><div class="lab-content"><div class="lab-card"><h3>How the classifiers compared</h3><p>Scores below come from validation data. PR-AUC measures how well each model ranks default cases.</p><div id="modelComparison" class="comparison-list" aria-live="polite">Loading measured results…</div><p id="testAccuracy" class="small-note"></p></div><div class="lab-card"><h3>Explore assumed costs</h3><p>These are example cost units, not real bank prices. Changing them recalculates the threshold on saved validation results and updates the example flags above.</p><form id="costForm" class="cost-form"><label class="field"><span>Cost of a false alarm</span><input type="number" name="false_positive_cost" min="1" step="any" value="2000" required></label><label class="field"><span>Cost of a missed default</span><input type="number" name="false_negative_cost" min="1" step="any" value="20000" required></label><button class="button primary" type="submit">Compare thresholds</button></form><div id="costOutput" class="cost-output" aria-live="polite"></div></div><div class="lab-card audit-card" id="importanceCard"><h3>Which input groups mattered most?</h3><p>Measured by shuffling one group on validation data and recording the drop in PR-AUC. Larger drops mean the fitted model relied more on that group.</p><div id="importanceBars" class="importance-bars">Loading measured importance…</div><p class="small-note">This describes the model overall. It does not explain an individual record or prove that changing a field causes a different outcome.</p></div><div class="lab-card audit-card"><h3>How reliable are the estimates?</h3><p id="calibrationSummary">Loading probability check…</p><p id="groupSummary"></p><p class="small-note">These are aggregate checks on historical test data. Group categories were used only for auditing, not as prediction inputs. They do not establish fairness for current customers.</p></div></div></details></section>
-
+    <section class="project-section" id="project" aria-labelledby="project-title"><p class="eyebrow">For the project evaluation</p><h2 id="project-title">How this demonstration works</h2><p>The page reads a selected sample record from the demo database. A trained model estimates next-month default risk from its recent repayment history. The sections below show the measured model results and the assumed-cost calculation.</p>
+      <details id="modelDetails"><summary>View model results and cost analysis</summary><div class="lab-content">
+        <div class="lab-card"><h3>Measured model comparison</h3><p>Validation results from the four classifiers. PR-AUC measures how well a model ranks default cases.</p><div id="modelComparison" class="comparison-list" aria-live="polite">Loading results…</div><p id="testAccuracy" class="small-note"></p></div>
+        <div class="lab-card"><h3>Change the assumed costs</h3><p>These are example cost units, not bank prices. Changing them recalculates the review rule using saved validation results.</p><form id="costForm" class="cost-form"><label class="field"><span>Cost of a false alarm</span><input type="number" name="false_positive_cost" min="1" step="any" value="2000" required></label><label class="field"><span>Cost of a missed default</span><input type="number" name="false_negative_cost" min="1" step="any" value="20000" required></label><button class="button primary" type="submit">Calculate</button></form><div id="costOutput" class="cost-output" aria-live="polite"></div></div>
+        <div class="lab-card wide"><h3>Compare the three sample records</h3><p id="comparisonPolicy">Loading the saved review rule…</p><div id="comparisonCards" class="comparison-cards" aria-live="polite">Loading comparison…</div><p class="small-note">These records were selected to show different patterns. They do not represent all customers.</p></div>
+        <div class="lab-card"><h3>Which inputs mattered most?</h3><p>Measured by shuffling related inputs on validation data and checking the drop in PR-AUC.</p><div id="importanceBars" class="importance-bars">Loading measured importance…</div><p class="small-note">This describes the model overall. It does not explain one person's result.</p></div>
+        <div class="lab-card"><h3>Reliability checks</h3><p id="calibrationSummary">Loading probability check…</p><p id="groupSummary"></p><p class="small-note">These checks use historical test data. They do not prove fairness for today's customers.</p></div>
+      </div></details>
+      <a class="api-link" href="/docs" target="_blank" rel="noopener noreferrer">API documentation</a>
+    </section>
   </main>
-
-  <footer><span class="brand"><span class="brand-mark">C</span> ClearPath</span><span>Educational credit risk demonstration · Historical records are not current bank customers</span></footer>
-
+  <footer><span class="brand"><span class="brand-mark">C</span><span>ClearPath</span></span><span>Educational demonstration using historical public data</span></footer>
 </body>
-
 </html>
-
