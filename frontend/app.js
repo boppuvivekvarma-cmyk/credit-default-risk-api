@@ -19,6 +19,10 @@ let displayedThreshold=null;
 let savedThreshold=null;
 
 function numberFormat(n){return new Intl.NumberFormat(undefined,{maximumFractionDigits:0}).format(n)}
+// Fixed display conversion for this historical-data demonstration, dated 2 Dec 2026.
+const INR_PER_TWD=2.81;
+const inrFormat=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2});
+function inr(twd){return inrFormat.format(twd*INR_PER_TWD)}
 
 function drawChart(features){const bills=Array.from({length:3},(_,i)=>features[`BILL_AMT${3-i}`]);const pays=Array.from({length:3},(_,i)=>features[`PAY_AMT${3-i}`]);const max=Math.max(1,...bills.map(v=>Math.max(0,v)),...pays);const chart=document.querySelector('#historyChart');chart.replaceChildren();for(let i=0;i<3;i++){const month=document.createElement('div');month.className='chart-month';const bars=document.createElement('div');bars.className='bars';for(const [value,type] of [[Math.max(0,bills[i]),'bill'],[pays[i],'pay']]){const bar=document.createElement('div');bar.className=`bar ${type}`;bar.style.height=`${Math.max(1,value/max*100)}%`;bar.title=`Month ${i+1} ${type}: ${numberFormat(value)}`;bars.append(bar)}const label=document.createElement('div');label.className='month-label';label.textContent=`Month ${i+1}`;const values=document.createElement('div');values.className='month-values';values.textContent=`${numberFormat(bills[i])} / ${numberFormat(pays[i])}`;month.append(bars,label,values);chart.append(month)}chart.setAttribute('aria-label',`Three-month chart. Bills: ${bills.join(', ')}. Payments: ${pays.join(', ')}.`);const late=payKeys.filter(k=>features[k]>0).length;document.querySelector('#lateSummary').textContent=late===0?'No late-payment months appear in this record.':`${late} of the 3 months show repayment delays.`}
 
@@ -251,8 +255,8 @@ for(let month=1;month<=6;month++){
   const heading=document.createElement('h4');heading.textContent=`Month ${month}${month===6?' · most recent':''}`;row.append(heading);
   const fields=document.createElement('div');
   for(const [label,key,min] of [['Bill amount',`BILL_AMT${datasetMonth}`,-1000000000],['Amount paid',`PAY_AMT${datasetMonth}`,0]]){
-    const wrapper=document.createElement('label');wrapper.textContent=label+' (NT$)';
-    const input=document.createElement('input');input.type='number';input.name=key;input.min=String(min);input.max='1000000000';input.step='any';input.required=true;
+    const wrapper=document.createElement('label');wrapper.textContent=label+' (₹)';
+    const input=document.createElement('input');input.type='number';input.name=key;input.min=String(min);input.max='1000000000';input.step='0.01';input.required=true;
     wrapper.append(input);fields.append(wrapper);
   }
   row.append(fields);sixMonthFields.append(row);
@@ -269,20 +273,20 @@ function showSixTimeline(features){
     for(const [kind,amount] of [['bill',month.bill],['paid',month.paid]]){
       const bar=document.createElement('div');bar.className=`six-chart-bar ${kind}`;
       bar.style.height=`${Math.max(2,Math.max(0,amount)/scale*100)}%`;
-      bar.title=`Month ${index+1} ${kind}: NT$${numberFormat(amount)}`;
+      bar.title=`Month ${index+1} ${kind}: ${inr(amount)}`;
       bars.append(bar);
     }
     const label=document.createElement('span');label.textContent=`Month ${index+1}`;
     group.append(bars,label);chart.append(group);
   }
-  chart.setAttribute('aria-label',months.map((month,index)=>`Month ${index+1}: bill NT$${numberFormat(month.bill)}, paid NT$${numberFormat(month.paid)}`).join('. '));
+  chart.setAttribute('aria-label',months.map((month,index)=>`Month ${index+1}: bill ${inr(month.bill)}, paid ${inr(month.paid)}`).join('. '));
   const observations=[];
   const latest=months[5].bill;
   if(latest>0)observations.push(`The most recent bill is ${Math.round(latest/limit*100)}% of the entered credit limit.`);
   else observations.push('The most recent bill is zero or shows a credit balance.');
   const change=latest-months[0].bill;
-  if(change>0)observations.push(`The most recent bill is NT$${numberFormat(change)} higher than the first month shown.`);
-  else if(change<0)observations.push(`The most recent bill is NT$${numberFormat(-change)} lower than the first month shown.`);
+  if(change>0)observations.push(`The most recent bill is ${inr(change)} higher than the first month shown.`);
+  else if(change<0)observations.push(`The most recent bill is ${inr(-change)} lower than the first month shown.`);
   else observations.push('The first and most recent bills have the same amount.');
   const lowerPayments=months.filter(month=>month.bill>0&&month.paid<month.bill).length;
   observations.push(lowerPayments?`In ${lowerPayments} of six months, the payment shown is lower than the bill shown. This does not indicate whether the minimum due was paid.`:'No month with a positive bill shows a payment lower than that bill.');
@@ -292,12 +296,17 @@ function showSixTimeline(features){
 function showSixResult(result,features,title){
   document.querySelector('#sixMonthError').classList.add('hidden');
   document.querySelector('#sixResultTitle').textContent=title;
-  document.querySelector('#sixResultProbability').textContent=`${(result.estimated_default_probability*100).toFixed(1)}%`;
-  document.querySelector('#sixResultDecision').textContent=result.decision==='flag_for_review'?'This record may need a closer look.':'No extra review suggested for this record.';
+  const percentage=result.estimated_default_probability*100;
+  document.querySelector('#sixResultProbability').textContent=`${percentage.toFixed(1)}%`;
+  const band=percentage<25?'lower':percentage<50?'middle':'higher';
+  document.querySelector('#sixMonthResult').dataset.band=band;
+  document.querySelector('#riskPointer').style.left=`${Math.min(100,Math.max(0,percentage))}%`;
+  document.querySelector('#riskBandText').textContent=`${band[0].toUpperCase()+band.slice(1)} range on this visual scale. These color bands are illustrative, not bank grades.`;
+  document.querySelector('#sixResultDecision').textContent='Use this as a general indication, not a decision about a person.';
   document.querySelector('#sixResultThreshold').textContent='A percentage is an estimate, not a guarantee of what will happen next month.';
   const history=document.querySelector('#sixResultHistory');history.replaceChildren();
-  const headers=document.createElement('div');headers.className='six-history-row six-history-head';for(const text of ['Month','Bill (NT$)','Paid (NT$)']){const span=document.createElement('span');span.textContent=text;headers.append(span)}history.append(headers);
-  for(let month=1;month<=6;month++){const datasetMonth=7-month;const row=document.createElement('div');row.className='six-history-row';for(const value of [`Month ${month}`,numberFormat(features[`BILL_AMT${datasetMonth}`]),numberFormat(features[`PAY_AMT${datasetMonth}`])]){const span=document.createElement('span');span.textContent=value;row.append(span)}history.append(row)}
+  const headers=document.createElement('div');headers.className='six-history-row six-history-head';for(const text of ['Month','Bill (INR)','Paid (INR)']){const span=document.createElement('span');span.textContent=text;headers.append(span)}history.append(headers);
+  for(let month=1;month<=6;month++){const datasetMonth=7-month;const row=document.createElement('div');row.className='six-history-row';for(const value of [`Month ${month}`,inr(features[`BILL_AMT${datasetMonth}`]),inr(features[`PAY_AMT${datasetMonth}`])]){const span=document.createElement('span');span.textContent=value;row.append(span)}history.append(row)}
   showSixTimeline(features);
   document.querySelector('#sixMonthResult').classList.remove('hidden');
   document.querySelector('#sixMonthResult').scrollIntoView({behavior:'smooth',block:'start'});
@@ -311,7 +320,7 @@ document.querySelector('#datasetIdForm').addEventListener('submit',async event=>
 document.querySelector('#printSixSummary').addEventListener('click',()=>window.print());
 document.querySelector('#sixMonthForm').addEventListener('submit',async event=>{
   event.preventDefault();const button=event.currentTarget.querySelector('button');
-  const features=Object.fromEntries([...new FormData(event.currentTarget)].map(([key,value])=>[key,Number(value)]));
+  const features=Object.fromEntries([...new FormData(event.currentTarget)].map(([key,value])=>[key,Number(value)/INR_PER_TWD]));
   button.disabled=true;button.textContent='Estimating…';
   try{const response=await apiFetch('/six-month/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});if(!response.ok)throw new Error('Check the amounts and try again.');const result=await response.json();showSixResult(result,features,'Entered six-month details')}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Estimate missed-payment chance'}
 });
