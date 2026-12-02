@@ -262,8 +262,8 @@ function showSixResult(result,features,title){
   document.querySelector('#sixMonthError').classList.add('hidden');
   document.querySelector('#sixResultTitle').textContent=title;
   document.querySelector('#sixResultProbability').textContent=`${(result.estimated_default_probability*100).toFixed(1)}%`;
-  document.querySelector('#sixResultDecision').textContent=result.decision==='flag_for_review'?'This record is flagged for review under the project’s assumed costs.':'This record is not flagged under the project’s assumed costs.';
-  document.querySelector('#sixResultThreshold').textContent=`Six-month model: ${result.model_name}. Review threshold: ${(result.decision_threshold*100).toFixed(0)}%. This is an educational estimate, not an official credit score.`;
+  document.querySelector('#sixResultDecision').textContent=result.decision==='flag_for_review'?'This record may need a closer look.':'No extra review suggested for this record.';
+  document.querySelector('#sixResultThreshold').textContent='A percentage is an estimate, not a guarantee of what will happen next month.';
   const history=document.querySelector('#sixResultHistory');history.replaceChildren();
   const headers=document.createElement('div');headers.className='six-history-row six-history-head';for(const text of ['Month','Bill (NT$)','Paid (NT$)']){const span=document.createElement('span');span.textContent=text;headers.append(span)}history.append(headers);
   for(let month=1;month<=6;month++){const datasetMonth=7-month;const row=document.createElement('div');row.className='six-history-row';for(const value of [`Month ${month}`,numberFormat(features[`BILL_AMT${datasetMonth}`]),numberFormat(features[`PAY_AMT${datasetMonth}`])]){const span=document.createElement('span');span.textContent=value;row.append(span)}history.append(row)}
@@ -272,20 +272,13 @@ function showSixResult(result,features,title){
 }
 document.querySelector('#datasetIdForm').addEventListener('submit',async event=>{
   event.preventDefault();const button=event.currentTarget.querySelector('button');const id=Number(document.querySelector('#datasetId').value);
-  if(!Number.isInteger(id)||id<1||id>30000){showSixError('Enter a dataset ID from 1 to 30,000.');return}
+  if(!Number.isInteger(id)||id<1||id>30000){showSixError('Enter a sample ID from 1 to 30,000.');return}
   button.disabled=true;button.textContent='Checking…';
-  try{const response=await apiFetch(`/six-month/by-id/${id}`);if(!response.ok)throw new Error('That dataset ID could not be loaded.');const result=await response.json();showSixResult(result,result.features,`Historical dataset ID ${id}`)}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Check this record'}
+  try{const response=await apiFetch(`/six-month/by-id/${id}`);if(!response.ok)throw new Error('That sample ID could not be loaded.');const result=await response.json();showSixResult(result,result.features,`Sample record ${id}`)}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Check this record'}
 });
 document.querySelector('#sixMonthForm').addEventListener('submit',async event=>{
   event.preventDefault();const button=event.currentTarget.querySelector('button');
   const features=Object.fromEntries([...new FormData(event.currentTarget)].map(([key,value])=>[key,Number(value)]));
   button.disabled=true;button.textContent='Estimating…';
-  try{const response=await apiFetch('/six-month/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});if(!response.ok)throw new Error('Check the amounts and try again.');const result=await response.json();showSixResult(result,features,'Entered six-month details')}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Estimate default risk'}
+  try{const response=await apiFetch('/six-month/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});if(!response.ok)throw new Error('Check the amounts and try again.');const result=await response.json();showSixResult(result,features,'Entered six-month details')}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Estimate missed-payment chance'}
 });
-apiFetch('/six-month/model-info').then(response=>{if(!response.ok)throw new Error('Model details unavailable');return response.json()}).then(info=>{
-  document.querySelector('#heroModel').textContent=info.model_name+' six-month model';
-  document.querySelector('#heroThreshold').textContent=`${(info.threshold*100).toFixed(0)}%`;
-  document.querySelector('#heroRecall').textContent=`${(info.validation_metrics.recall*100).toFixed(1)}%`;
-  document.querySelector('#heroCost').textContent=`${numberFormat(info.validation_metrics.business_cost/info.split_sizes.validation)} units`;
-  document.querySelector('#sixModelEvidence').textContent=`Measured six-month model: ${info.model_name}. Validation PR-AUC ${info.validation_metrics.pr_auc.toFixed(3)}; held-out test PR-AUC ${info.test_metrics.pr_auc.toFixed(3)}; threshold ${(info.threshold*100).toFixed(0)}%. This bills-and-payments-only model has less predictive information than the earlier repayment-status model.`;
-}).catch(()=>{document.querySelector('#sixModelEvidence').textContent='Six-month model details are temporarily unavailable.'});
