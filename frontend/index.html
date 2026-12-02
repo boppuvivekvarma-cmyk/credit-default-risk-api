@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f8f6">
   <title>ClearPath | Understand a payment pattern</title>
-  <link rel="stylesheet" href="/static/styles.css?v=3">
-  <script src="/static/app.js?v=3" defer></script>
+  <link rel="stylesheet" href="/static/styles.css?v=4">
+  <script src="/static/app.js?v=4" defer></script>
 </head>
 <body>
   <header class="site-header"><a class="brand" href="/" aria-label="ClearPath home"><span class="brand-mark">C</span><span>ClearPath</span></a><span class="header-note">Credit risk demonstration</span></header>
@@ -14,18 +14,20 @@
     <section class="hero" aria-labelledby="page-title">
       <p class="eyebrow">A simple look at repayment patterns</p>
       <h1 id="page-title">Understand what a payment history can show.</h1>
-      <p class="hero-copy">Choose a historical example to see its recent bills and payments, and how our project model responds. There is nothing to fill in.</p>
+      <p class="hero-copy">Explore a historical payment record and see how our project model responds. There are no financial details to fill in.</p>
       <a class="button primary" href="#examples">See the examples <span aria-hidden="true">→</span></a>
-      <p class="hero-footnote">Sample records only · No personal details requested</p>
+      <p class="hero-footnote">Thousands of held-out sample records · No personal details requested</p>
     </section>
     <div class="notice" role="note"><strong>These are sample records, not your account.</strong><span>They come from an older public dataset. This demonstration does not give a credit score or make a lending decision.</span></div>
     <section id="examples" class="workspace" aria-labelledby="examples-title">
-      <div class="section-heading"><p class="eyebrow">Step 1</p><h2 id="examples-title">Pick a payment history</h2><p>Each example has three months of recorded payment history. Choose one to see its details.</p></div>
+      <div class="section-heading"><p class="eyebrow">Step 1</p><h2 id="examples-title">Explore a payment history</h2><p>Load a random historical record, or revisit one using its sample ID. The ID only finds the record; it is not used to predict risk.</p></div>
+      <div class="sample-picker"><button class="button primary" id="randomSample" type="button">Show a random sample</button><form id="sampleLookup"><label for="sampleId">Have a sample ID?</label><div><input id="sampleId" name="sample_id" placeholder="S-0001" pattern="S-[0-9]{4}" maxlength="6" required><button class="button secondary" type="submit">Find sample</button></div></form></div>
+      <h3 class="preset-heading">Or start with a familiar pattern</h3><p class="preset-note">These three examples were selected to show different repayment patterns.</p>
       <div id="profileList" class="profile-list" aria-live="polite">Loading examples…</div>
       <p id="profileError" class="form-error hidden" role="alert"></p>
     </section>
     <section id="results" class="results hidden" aria-labelledby="results-title">
-      <div class="section-heading"><p class="eyebrow">Step 2 · Historical example</p><h2 id="results-title"><span id="exampleTitle">Payment history</span></h2><p>Here is what the recorded months show, followed by the model's estimate.</p></div>
+      <div class="section-heading"><p class="eyebrow">Step 2 · Historical record</p><h2 id="results-title"><span id="exampleTitle">Payment history</span></h2><p>Here is what the recorded months show, followed by the model's estimate.</p></div>
       <div class="result-layout">
         <div class="chart-card"><div class="chart-head"><div><h3>Bills and payments</h3><p>Month 3 is the most recent. Amounts use the dataset's units.</p></div><div class="chart-key"><span><i class="bill-dot"></i>Bill</span><span><i class="pay-dot"></i>Payment</span></div></div><div id="historyChart" class="history-chart" role="img" aria-label="Three-month bill and payment chart"></div><div id="lateSummary" class="late-summary"></div></div>
         <div class="result-card"><span class="card-label">Model estimate for the next month</span><strong class="big-number" id="probability">—</strong><p class="probability-caption">Estimated chance of a missed repayment in this historical example</p><div class="decision-box"><h3 id="riskTitle">—</h3><p id="decisionText"></p></div><p class="small-note" id="riskDescription"></p></div>

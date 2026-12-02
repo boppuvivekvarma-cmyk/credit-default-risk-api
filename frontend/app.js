@@ -54,12 +54,7 @@ async function loadProfiles(){
     renderComparison();
   }catch(err){if(!list.children.length)list.textContent=err.message;document.querySelector('#comparisonCards').textContent='Comparison is unavailable right now.'}
 }
-async function showProfile(id,button){
-  button.disabled=true;button.textContent='Loading…';errorBox.classList.add('hidden');
-  try{
-    const response=await fetch(`/demo-profiles/${encodeURIComponent(id)}`);
-    if(!response.ok)throw new Error('This example could not be loaded. Please try again.');
-    const result=await response.json();
+function displayResult(result){
     document.querySelector('#exampleTitle').textContent=result.title;
     document.querySelector('#probability').textContent=`${(result.default_probability*100).toFixed(1)}%`;
     document.querySelector('#decisionText').textContent=result.predicted_class?'The project model would flag this sample for a closer look.':'The project model would not flag this sample for review.';
@@ -73,10 +68,27 @@ async function showProfile(id,button){
     drawChart(result.features);
     document.querySelector('#results').classList.remove('hidden');
     document.querySelector('#results').scrollIntoView({behavior:'smooth',block:'start'});
-  }catch(err){errorBox.textContent=err.message;errorBox.classList.remove('hidden')}
-  finally{button.disabled=false;button.textContent='View this example'}
 }
+async function loadSample(url,button){
+  const original=button.textContent;button.disabled=true;button.textContent='Loading…';errorBox.classList.add('hidden');
+  try{
+    const response=await fetch(url);
+    if(response.status===404)throw new Error('That sample ID was not found. Try S-0001 or load a random sample.');
+    if(!response.ok)throw new Error('This sample could not be loaded. Please try again.');
+    const result=await response.json();
+    if(result.sample_id)document.querySelector('#sampleId').value=result.sample_id;
+    displayResult(result);
+  }catch(err){errorBox.textContent=err.message;errorBox.classList.remove('hidden')}
+  finally{button.disabled=false;button.textContent=original}
+}
+function showProfile(id,button){return loadSample(`/demo-profiles/${encodeURIComponent(id)}`,button)}
 loadProfiles();
+document.querySelector('#randomSample').addEventListener('click',event=>loadSample('/demo-records/random',event.currentTarget));
+document.querySelector('#sampleLookup').addEventListener('submit',event=>{
+  event.preventDefault();
+  const id=document.querySelector('#sampleId').value.trim().toUpperCase();
+  loadSample(`/demo-records/${encodeURIComponent(id)}`,event.currentTarget.querySelector('button'));
+});
 
 async function loadModelInfo(){
   const target=document.querySelector('#modelComparison');

@@ -146,6 +146,21 @@ def save_demo_profiles(X_examples, model, threshold, destination):
             connection.execute('INSERT INTO demo_profiles VALUES (?, ?, ?, ?, ?)',
                                (profile_id, title, summary, json.dumps(features), order))
 
+def save_demo_records(X_test, destination):
+    """Package anonymous held-out inputs for live demonstration, without labels."""
+    usable = X_test[RAW].notna().all(axis=1)
+    usable &= X_test.LIMIT_BAL.gt(0)
+    usable &= X_test[['PAY_0', 'PAY_2', 'PAY_3']].apply(lambda col: col.between(-2, 8)).all(axis=1)
+    usable &= X_test[['PAY_AMT1', 'PAY_AMT2', 'PAY_AMT3']].ge(0).all(axis=1)
+    records = X_test.loc[usable, RAW].sample(frac=1, random_state=42)
+    with sqlite3.connect(destination) as connection:
+        connection.execute('DROP TABLE IF EXISTS demo_records')
+        connection.execute('CREATE TABLE demo_records (sample_id TEXT PRIMARY KEY, features_json TEXT NOT NULL)')
+        connection.executemany('INSERT INTO demo_records VALUES (?, ?)',
+            ((f'S-{position:04d}', json.dumps({name: float(row[name]) for name in RAW}))
+             for position, (_, row) in enumerate(records.iterrows(), 1)))
+    return len(records)
+
 def group_permutation_audit(model, X_val, y_val):
     """Measure validation PR-AUC loss when one related input group is shuffled."""
     groups = {'Repayment status': ['PAY_0', 'PAY_2', 'PAY_3'],
@@ -216,6 +231,7 @@ def main():
     args.output.parent.mkdir(parents=True,exist_ok=True)
     joblib.dump(artifact,args.output)
     save_demo_profiles(X_val, selected['model'], selected['threshold'], args.output.parent / 'demo_profiles.sqlite3')
+    count = save_demo_records(X_test, args.output.parent / 'demo_profiles.sqlite3')
     print('Selected:',selected['name'],'validation threshold:',selected['threshold'])
     print('Validation at 0.50:',json.dumps(selected['at_050']))
     print('Validation optimized:',json.dumps(selected['metrics']))
@@ -226,6 +242,7 @@ def main():
     print('Validation group permutation importance:',json.dumps(importance))
     print('Saved:',args.output)
     print('Saved anonymous demo profiles:', args.output.parent / 'demo_profiles.sqlite3')
+    print('Saved held-out anonymous demo records:', count)
 if __name__=='__main__':
     import sys
     sys.modules['train_model'] = sys.modules['__main__']

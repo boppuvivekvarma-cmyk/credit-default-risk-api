@@ -99,6 +99,34 @@ def demo_profile(profile_id: str):
             'predicted_class': int(decision), 'decision_threshold': ARTIFACT['threshold'],
             'decision': 'flag_for_review' if decision else 'no_flag'}
 
+def scored_demo_record(row):
+    features = json.loads(row['features_json'])
+    probability = score(features)
+    decision = probability >= ARTIFACT['threshold']
+    return {'sample_id': row['sample_id'], 'title': f"Sample {row['sample_id']}",
+            'source': 'Anonymized held-out UCI record; not a current bank customer',
+            'features': features, 'default_probability': probability,
+            'predicted_class': int(decision), 'decision_threshold': ARTIFACT['threshold'],
+            'decision': 'flag_for_review' if decision else 'no_flag'}
+
+@app.get('/demo-records/random')
+def random_demo_record():
+    with demo_connection() as connection:
+        row = connection.execute('SELECT sample_id, features_json FROM demo_records ORDER BY RANDOM() LIMIT 1').fetchone()
+    if row is None:
+        raise HTTPException(503, detail='Demo records are unavailable')
+    return scored_demo_record(row)
+
+@app.get('/demo-records/{sample_id}')
+def demo_record(sample_id: str):
+    if not sample_id.startswith('S-') or len(sample_id) != 6 or not sample_id[2:].isdigit():
+        raise HTTPException(422, detail='Use a sample ID such as S-0001')
+    with demo_connection() as connection:
+        row = connection.execute('SELECT sample_id, features_json FROM demo_records WHERE sample_id = ?', (sample_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail='Sample ID not found')
+    return scored_demo_record(row)
+
 @app.get('/model-info')
 def model_info():
     info = {k:ARTIFACT[k] for k in ('model_name','threshold','fp_cost','fn_cost','feature_names','engineered_features','validation_metrics','validation_at_050','test_metrics','test_at_050','baseline_validation_metrics','model_comparison','split_sizes','calibration_audit','group_audit','feature_group_importance')}
