@@ -146,6 +146,24 @@ def save_demo_profiles(X_examples, model, threshold, destination):
             connection.execute('INSERT INTO demo_profiles VALUES (?, ?, ?, ?, ?)',
                                (profile_id, title, summary, json.dumps(features), order))
 
+def group_permutation_audit(model, X_val, y_val):
+    """Measure validation PR-AUC loss when one related input group is shuffled."""
+    groups = {'Repayment status': ['PAY_0', 'PAY_2', 'PAY_3'],
+              'Bill amounts': ['BILL_AMT1', 'BILL_AMT2', 'BILL_AMT3'],
+              'Payment amounts': ['PAY_AMT1', 'PAY_AMT2', 'PAY_AMT3'],
+              'Credit limit': ['LIMIT_BAL']}
+    baseline = average_precision_score(y_val, model.predict_proba(X_val)[:, 1])
+    rng = np.random.default_rng(42)
+    output = []
+    for name, columns in groups.items():
+        scores = []
+        for _ in range(3):
+            shuffled = X_val.copy()
+            shuffled.loc[:, columns] = X_val[columns].to_numpy()[rng.permutation(len(X_val))]
+            scores.append(average_precision_score(y_val, model.predict_proba(shuffled)[:, 1]))
+        output.append({'group': name, 'pr_auc_drop': float(baseline - np.mean(scores))})
+    return sorted(output, key=lambda item: item['pr_auc_drop'], reverse=True)
+
 def optimize_threshold(y, prob, fp_cost, fn_cost):
     """Search every distinct validation score plus 0 and 1; ties favor higher cutoff."""
     y,prob = np.asarray(y),np.asarray(prob)
@@ -186,6 +204,7 @@ def main():
         results.append({'name':name,'model':model,'prob':prob,'threshold':threshold,'metrics':m,'cv_pr_auc_mean':float(cv.mean()),'at_050':evaluate(y_val,prob,.5,args.fp_cost,args.fn_cost)})
         print(f'{name:20} CV PR-AUC={cv.mean():.4f} val PR-AUC={m["pr_auc"]:.4f} ROC-AUC={m["roc_auc"]:.4f} accuracy@0.50={results[-1]["at_050"]["accuracy"]:.4f} accuracy@cost={m["accuracy"]:.4f} precision={m["precision"]:.4f} recall={m["recall"]:.4f} F1={m["f1"]:.4f} FP={m["false_positives"]} FN={m["false_negatives"]} cost={m["business_cost"]:,.0f} threshold={threshold:.5f}')
     selected=min(results,key=lambda r:(r['metrics']['business_cost'],-r['metrics']['pr_auc'],r['name']))
+    importance = group_permutation_audit(selected['model'], X_val, y_val)
     test_prob=selected['model'].predict_proba(X_test)[:,1]
     test_metrics=evaluate(y_test,test_prob,selected['threshold'],args.fp_cost,args.fn_cost)
     test_at_050=evaluate(y_test,test_prob,.5,args.fp_cost,args.fn_cost)
@@ -193,7 +212,7 @@ def main():
     audit = source.loc[X_test.index, ['SEX', 'AGE', 'EDUCATION']]
     calibration = calibration_audit(y_test, test_prob, float(y_train.mean()))
     group_results = group_audit(y_test, test_prob, selected['threshold'], audit)
-    artifact={'pipeline':selected['model'],'model_name':selected['name'],'feature_names':RAW,'engineered_features':ENGINEERED,'threshold':selected['threshold'],'fp_cost':args.fp_cost,'fn_cost':args.fn_cost,'validation_labels':y_val.to_numpy(),'validation_probabilities':selected['prob'],'validation_metrics':selected['metrics'],'validation_at_050':selected['at_050'],'test_metrics':test_metrics,'test_at_050':test_at_050,'baseline_validation_metrics':baseline_metrics,'model_comparison':[{k:r[k] for k in ('name','threshold','metrics','cv_pr_auc_mean','at_050')} for r in results],'split_sizes':{'train':len(y_train),'validation':len(y_val),'test':len(y_test)},'random_state':42,'calibration_audit':calibration,'group_audit':group_results}
+    artifact={'pipeline':selected['model'],'model_name':selected['name'],'feature_names':RAW,'engineered_features':ENGINEERED,'threshold':selected['threshold'],'fp_cost':args.fp_cost,'fn_cost':args.fn_cost,'validation_labels':y_val.to_numpy(),'validation_probabilities':selected['prob'],'validation_metrics':selected['metrics'],'validation_at_050':selected['at_050'],'test_metrics':test_metrics,'test_at_050':test_at_050,'baseline_validation_metrics':baseline_metrics,'model_comparison':[{k:r[k] for k in ('name','threshold','metrics','cv_pr_auc_mean','at_050')} for r in results],'split_sizes':{'train':len(y_train),'validation':len(y_val),'test':len(y_test)},'random_state':42,'calibration_audit':calibration,'group_audit':group_results,'feature_group_importance':importance}
     args.output.parent.mkdir(parents=True,exist_ok=True)
     joblib.dump(artifact,args.output)
     save_demo_profiles(X_val, selected['model'], selected['threshold'], args.output.parent / 'demo_profiles.sqlite3')
@@ -204,6 +223,7 @@ def main():
     print('Untouched test at cost threshold:',json.dumps(test_metrics))
     print('Test probability calibration:',json.dumps(calibration))
     print('Test group audit (aggregate, not model inputs):',json.dumps(group_results))
+    print('Validation group permutation importance:',json.dumps(importance))
     print('Saved:',args.output)
     print('Saved anonymous demo profiles:', args.output.parent / 'demo_profiles.sqlite3')
 if __name__=='__main__':

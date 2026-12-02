@@ -78,3 +78,7 @@ The model uses the three most recent months only: credit limit; three repayment 
 ## Preloaded historical demo database
 
 `train_model.py` deterministically selects three validation rows after model and threshold selection: one with no recent delay and no review flag, one with one delayed month, and one with repeated delays. It stores only the selected ten model fields and a descriptive label in `demo_profiles.sqlite3`; it does not store names, dataset IDs, demographic fields, or true outcomes. The examples are deliberately selected to contrast patterns and are not representative samples. The packaged database is read-only at inference. It is a **demo database**, not an authorized bank customer database. The public page never claims to show the visitor's account or personal risk. A real bank integration would need its own authenticated data source and governance.
+
+## Interactive comparison
+
+The page compares all three historical examples using their stored three-month bill and payment totals, delayed-month counts, model probabilities, and review flags. Its cost explorer recomputes a threshold from saved validation labels and probabilities when hypothetical FP/FN costs change, then updates only the comparison flags. The saved `/predict` decision policy and selected-example result do not change. The feature-importance panel reports grouped validation permutation PR-AUC drops for repayment status, bill amounts, payment amounts, and credit limit; it is model-wide evidence, not an explanation or causal claim about an individual record.

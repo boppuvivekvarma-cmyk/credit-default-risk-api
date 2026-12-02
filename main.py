@@ -101,7 +101,7 @@ def demo_profile(profile_id: str):
 
 @app.get('/model-info')
 def model_info():
-    info = {k:ARTIFACT[k] for k in ('model_name','threshold','fp_cost','fn_cost','feature_names','engineered_features','validation_metrics','validation_at_050','test_metrics','test_at_050','baseline_validation_metrics','model_comparison','split_sizes','calibration_audit','group_audit')}
+    info = {k:ARTIFACT[k] for k in ('model_name','threshold','fp_cost','fn_cost','feature_names','engineered_features','validation_metrics','validation_at_050','test_metrics','test_at_050','baseline_validation_metrics','model_comparison','split_sizes','calibration_audit','group_audit','feature_group_importance')}
     info['test_accuracy_at_050'] = ARTIFACT['test_at_050']['accuracy']
     info['test_accuracy_at_cost_threshold'] = ARTIFACT['test_metrics']['accuracy']
     return info

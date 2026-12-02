@@ -1,10 +1,34 @@
 const list=document.querySelector('#profileList');
 const errorBox=document.querySelector('#profileError');
 const payKeys=['PAY_3','PAY_2','PAY_0'];
+let comparisonProfiles=[];
+let displayedThreshold=null;
+let savedThreshold=null;
 
 function numberFormat(n){return new Intl.NumberFormat(undefined,{maximumFractionDigits:0}).format(n)}
 
 function drawChart(features){const bills=Array.from({length:3},(_,i)=>features[`BILL_AMT${3-i}`]);const pays=Array.from({length:3},(_,i)=>features[`PAY_AMT${3-i}`]);const max=Math.max(1,...bills.map(v=>Math.max(0,v)),...pays);const chart=document.querySelector('#historyChart');chart.replaceChildren();for(let i=0;i<3;i++){const month=document.createElement('div');month.className='chart-month';const bars=document.createElement('div');bars.className='bars';for(const [value,type] of [[Math.max(0,bills[i]),'bill'],[pays[i],'pay']]){const bar=document.createElement('div');bar.className=`bar ${type}`;bar.style.height=`${Math.max(1,value/max*100)}%`;bar.title=`Month ${i+1} ${type}: ${numberFormat(value)}`;bars.append(bar)}const label=document.createElement('div');label.className='month-label';label.textContent=`Month ${i+1}`;const values=document.createElement('div');values.className='month-values';values.textContent=`${numberFormat(bills[i])} / ${numberFormat(pays[i])}`;month.append(bars,label,values);chart.append(month)}chart.setAttribute('aria-label',`Three-month chart. Bills: ${bills.join(', ')}. Payments: ${pays.join(', ')}.`);const late=payKeys.filter(k=>features[k]>0).length;document.querySelector('#lateSummary').textContent=late===0?'No late-payment months appear in this record.':`${late} of the 3 months show repayment delays.`}
+
+function renderComparison(){
+  if(!comparisonProfiles.length || displayedThreshold===null)return;
+  const target=document.querySelector('#comparisonCards');target.replaceChildren();
+  const changed=Math.abs(displayedThreshold-savedThreshold)>1e-9;
+  document.querySelector('#comparisonPolicy').textContent=`Review threshold: ${(displayedThreshold*100).toFixed(1)}%${changed?' under the new hypothetical costs':' under the saved project costs'}. Changing the assumed costs can change review flags; model probabilities stay the same.`;
+  for(const profile of comparisonProfiles){
+    const card=document.createElement('article');card.className='compare-card';
+    const heading=document.createElement('h3');heading.textContent=profile.title;
+    const delayed=payKeys.filter(key=>profile.features[key]>0).length;
+    const bills=[1,2,3].reduce((sum,i)=>sum+profile.features[`BILL_AMT${i}`],0);
+    const payments=[1,2,3].reduce((sum,i)=>sum+profile.features[`PAY_AMT${i}`],0);
+    const facts=document.createElement('p');facts.className='compare-facts';facts.textContent=`${delayed} of 3 delayed months · Bills ${numberFormat(bills)} · Paid ${numberFormat(payments)}`;
+    const probability=document.createElement('strong');probability.className='compare-number';probability.textContent=`${(profile.default_probability*100).toFixed(1)}% model estimate`;
+    const track=document.createElement('div');track.className='prob-track';track.setAttribute('role','img');track.setAttribute('aria-label',`Model estimate ${(profile.default_probability*100).toFixed(1)} percent; review threshold ${(displayedThreshold*100).toFixed(1)} percent`);
+    const fill=document.createElement('span');fill.className='prob-fill';fill.style.width=`${profile.default_probability*100}%`;
+    const marker=document.createElement('i');marker.className='threshold-marker';marker.style.left=`${displayedThreshold*100}%`;track.append(fill,marker);
+    const flag=document.createElement('p');flag.className='compare-flag';flag.textContent=profile.default_probability>=displayedThreshold?'Flagged for review':'No review flag';
+    card.append(heading,facts,probability,track,flag);target.append(card);
+  }
+}
 
 async function loadProfiles(){
   try{
@@ -20,6 +44,14 @@ async function loadProfiles(){
       button.addEventListener('click',()=>showProfile(profile.profile_id,button));
       card.append(number,title,description,button);list.append(card);
     }
+    comparisonProfiles=await Promise.all(data.profiles.map(async profile=>{
+      const detail=await fetch(`/demo-profiles/${encodeURIComponent(profile.profile_id)}`);
+      if(!detail.ok)throw new Error('Comparison is unavailable right now.');
+      return detail.json();
+    }));
+    savedThreshold=comparisonProfiles[0].decision_threshold;
+    displayedThreshold=savedThreshold;
+    renderComparison();
   }catch(err){list.textContent=err.message}
 }
 async function showProfile(id,button){
@@ -41,6 +73,10 @@ async function showProfile(id,button){
   finally{button.disabled=false;button.textContent='View this example'}
 }
 loadProfiles();
+document.querySelector('#openCostExplorer').addEventListener('click',()=>{
+  document.querySelector('#modelDetails').open=true;
+  document.querySelector('#costForm').scrollIntoView({behavior:'smooth',block:'center'});
+});
 
 async function loadModelInfo(){
   const target=document.querySelector('#modelComparison');
@@ -65,7 +101,17 @@ async function loadModelInfo(){
     const sex=data.group_audit.sex, age=data.group_audit.age;
     const gap=groups=>Math.abs(groups[0].recall-groups[1].recall)*100;
     document.querySelector('#groupSummary').textContent=`Under the selected rule, false-alarm rates across historical education groups ranged from ${(min*100).toFixed(1)}% to ${(max*100).toFixed(1)}%. Default-recall gaps were ${gap(sex).toFixed(1)} percentage points across the dataset's sex codes and ${gap(age).toFixed(1)} points across age groups. These are descriptive checks, not proof of fairness.`;
-  }catch(err){target.textContent=err.message;document.querySelector('#calibrationSummary').textContent='Probability check unavailable.';document.querySelector('#groupSummary').textContent=''}
+    const importance=document.querySelector('#importanceBars');importance.replaceChildren();
+    const maximum=Math.max(...data.feature_group_importance.map(item=>Math.max(0,item.pr_auc_drop)),.001);
+    for(const item of data.feature_group_importance){
+      const row=document.createElement('div');row.className='importance-row';
+      const label=document.createElement('span');label.textContent=item.group;
+      const track=document.createElement('div');track.className='importance-track';
+      const fill=document.createElement('i');fill.style.width=`${Math.max(0,item.pr_auc_drop)/maximum*100}%`;track.append(fill);
+      const value=document.createElement('strong');value.textContent=`${(item.pr_auc_drop*100).toFixed(1)} pp`;
+      row.append(label,track,value);importance.append(row);
+    }
+  }catch(err){target.textContent=err.message;document.querySelector('#calibrationSummary').textContent='Probability check unavailable.';document.querySelector('#groupSummary').textContent='';document.querySelector('#importanceBars').textContent='Importance results unavailable.'}
 }
 loadModelInfo();
 
@@ -91,7 +137,8 @@ costForm.addEventListener('submit',async e=>{
       const row=document.createElement('tr');for(const value of [label,`${(metric.precision*100).toFixed(1)}%`,`${(metric.recall*100).toFixed(1)}%`,numberFormat(metric.false_positives),numberFormat(metric.false_negatives),numberFormat(metric.business_cost)]){const cell=document.createElement('td');cell.textContent=value;row.append(cell)}tbody.append(row)
     }
     table.append(tbody);wrap.append(table);
-    const note=document.createElement('small');note.textContent=`Estimated reduction: ${numberFormat(result.estimated_cost_reduction)} cost units on validation data. These are hypothetical assumptions; changing them here does not recalculate the personal result above.`;
+    const note=document.createElement('small');note.textContent=`Estimated reduction: ${numberFormat(result.estimated_cost_reduction)} cost units on validation data. The comparison flags above use this new threshold. The selected example result remains under the saved project rule.`;
     output.append(heading,intro,wrap,note);
+    displayedThreshold=result.optimal_threshold;renderComparison();
   }catch(err){output.textContent=err.message}finally{button.disabled=false}
 });
