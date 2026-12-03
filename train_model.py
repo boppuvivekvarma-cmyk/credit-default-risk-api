@@ -1,4 +1,4 @@
-"""Train four credit-default models and select a validation-cost policy."""
+"""Compare credit-default models and select a validation-cost policy."""
 import argparse
 import json
 import sqlite3
@@ -8,6 +8,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
 from sklearn.impute import SimpleImputer
@@ -17,6 +18,8 @@ from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_sc
 from sklearn.model_selection import train_test_split, StratifiedKFold, GridSearchCV
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.svm import LinearSVC
+from sklearn.metrics import precision_recall_curve
 
 ROOT = Path(__file__).resolve().parent
 TARGET = 'default payment next month'
@@ -85,6 +88,7 @@ def make_six_month_pipeline(name):
     preprocess = ColumnTransformer([('numeric', numeric, SIX_RAW + SIX_ENGINEERED)])
     estimators = {
         'Logistic Regression': LogisticRegression(max_iter=1500, random_state=42),
+        'SVM': CalibratedClassifierCV(LinearSVC(dual=False, max_iter=3000, random_state=42), method='sigmoid', cv=3),
         'Decision Tree': DecisionTreeClassifier(max_depth=6, min_samples_leaf=100, random_state=42),
         'Random Forest': RandomForestClassifier(n_estimators=160, min_samples_leaf=25, n_jobs=1, random_state=42),
         'Gradient Boosting': GradientBoostingClassifier(n_estimators=120, learning_rate=.06, max_depth=3, min_samples_leaf=40, random_state=42),
@@ -108,6 +112,7 @@ def make_pipeline(name):
     prep = ColumnTransformer([('numeric',numeric,NUMS)])
     models = {
         'Logistic Regression': LogisticRegression(max_iter=1500, random_state=42),
+        'SVM': CalibratedClassifierCV(LinearSVC(dual=False, max_iter=3000, random_state=42), method='sigmoid', cv=3),
         'Decision Tree': DecisionTreeClassifier(max_depth=6, min_samples_leaf=100, random_state=42),
         'Random Forest': RandomForestClassifier(n_estimators=160, min_samples_leaf=15, max_features='sqrt', n_jobs=1, random_state=42),
         'Gradient Boosting': GradientBoostingClassifier(n_estimators=140, learning_rate=.06, max_depth=3, min_samples_leaf=40, random_state=42),
@@ -284,6 +289,34 @@ def optimize_threshold(y, prob, fp_cost, fn_cost):
     best = np.flatnonzero(costs == costs.min())[-1]
     return float(thresholds[best])
 
+def validation_pr_curves(labels, results):
+    """Save actual validation precision-recall points for every candidate."""
+    curves = {}
+    for row in results:
+        probabilities = row.get('prob', row.get('probability'))
+        precision, recall, _ = precision_recall_curve(labels, probabilities)
+        curves[row['name']] = {'precision': precision.tolist(), 'recall': recall.tolist(),
+                               'average_precision': float(average_precision_score(labels, probabilities))}
+    return curves
+
+def save_pr_plot(curves, destination, title, baseline_rate):
+    """Render validation curves from measured points, without using test labels."""
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(figsize=(8, 6))
+    for name, values in curves.items():
+        ax.plot(values['recall'], values['precision'], linewidth=1.5,
+                label=f"{name} (AP {values['average_precision']:.3f})")
+    ax.axhline(baseline_rate, color='#777777', linestyle='--', linewidth=1,
+               label=f'Class prevalence ({baseline_rate:.3f})')
+    ax.set(xlim=(0, 1), ylim=(0, 1), xlabel='Recall for default',
+           ylabel='Precision for default', title=title)
+    ax.grid(alpha=.2)
+    ax.legend(loc='upper right', fontsize=8)
+    fig.tight_layout()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(destination, dpi=150)
+    plt.close(fig)
+
 def train_six_month(data_path, output_path, fp_cost, fn_cost):
     """Train one shared model for ID lookup and manual six-month inputs."""
     workbook = pd.read_excel(data_path, header=1, engine='xlrd')
@@ -298,6 +331,7 @@ def train_six_month(data_path, output_path, fp_cost, fn_cost):
         X_tv, y_tv, test_size=.25, stratify=y_tv, random_state=42)
     search_spaces = {
         'Logistic Regression': {'model__C': [.5, 1.]},
+        'SVM': {'model__estimator__C': [.5, 1.]},
         'Decision Tree': {'model__max_depth': [5, 6]},
         'Random Forest': {'model__min_samples_leaf': [15, 25]},
         'Gradient Boosting': {'model__n_estimators': [120, 140]},
@@ -332,11 +366,14 @@ def train_six_month(data_path, output_path, fp_cost, fn_cost):
         'test_calibration': calibration_audit(y_test, test_probability, float(y_train.mean())),
         'model_comparison': [{key: row[key] for key in ('name', 'threshold', 'metrics', 'cv_pr_auc', 'best_params')}
                              for row in results],
+        'validation_pr_curves': validation_pr_curves(y_val, results),
         'split_sizes': {'train': len(X_train), 'validation': len(X_val), 'test': len(X_test)},
         'trained_at_utc': datetime.now(timezone.utc).isoformat(),
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(artifact, output_path)
+    save_pr_plot(artifact['validation_pr_curves'], ROOT / 'docs' / 'six_month_precision_recall.png',
+                 'Six-month model comparison: validation precision–recall', float(y_val.mean()))
     metadata = {key: artifact[key] for key in ('model_name', 'model_version', 'feature_names',
                 'engineered_features', 'threshold', 'fp_cost', 'fn_cost', 'validation_metrics',
                 'test_metrics', 'test_at_050', 'validation_calibration', 'test_calibration',
@@ -386,9 +423,10 @@ def main():
     baseline=np.zeros(len(y_val))
     baseline_metrics=evaluate(y_val,baseline,.5,args.fp_cost,args.fn_cost)
     print('Majority baseline validation:',json.dumps(baseline_metrics))
-    for name in ('Logistic Regression','Decision Tree','Random Forest','Gradient Boosting'):
+    for name in ('Logistic Regression','SVM','Decision Tree','Random Forest','Gradient Boosting'):
         search_spaces={
             'Logistic Regression': {'model__C':[0.5,1.0]},
+            'SVM': {'model__estimator__C':[0.5,1.0]},
             'Decision Tree': {'model__max_depth':[5,6]},
             'Random Forest': {'model__min_samples_leaf':[15,25]},
             'Gradient Boosting': {'model__n_estimators':[120,140]},
@@ -427,9 +465,11 @@ def main():
     audit = source.loc[X_test.index, ['SEX', 'AGE', 'EDUCATION']]
     calibration = calibration_audit(y_test, test_prob, float(y_train.mean()))
     group_results = group_audit(y_test, test_prob, selected['threshold'], audit)
-    artifact={'pipeline':selected['model'],'model_name':selected['name'],'feature_names':RAW,'engineered_features':ENGINEERED,'threshold':selected['threshold'],'fp_cost':args.fp_cost,'fn_cost':args.fn_cost,'validation_labels':y_val.to_numpy(),'validation_probabilities':selected['prob'],'validation_metrics':selected['metrics'],'validation_at_050':selected['at_050'],'test_metrics':test_metrics,'test_at_050':test_at_050,'baseline_validation_metrics':baseline_metrics,'model_comparison':[{k:r[k] for k in ('name','threshold','metrics','cv_pr_auc_mean','best_params','at_050','confidence_intervals')} for r in results],'split_sizes':{'train':len(y_train),'validation':len(y_val),'test':len(y_test)},'random_state':42,'calibration_audit':calibration,'validation_calibration_audit':validation_calibration,'group_audit':group_results,'feature_group_importance':importance,'threshold_sweep':sweep,'validation_baselines':validation_baselines,'sensitivity_analysis':sensitivity,'model_difference':model_difference,'model_version':'uci-3month-v2','trained_at_utc':datetime.now(timezone.utc).isoformat(),'target_rate':float(y.mean()),'dataset_rows':len(y)}
+    artifact={'pipeline':selected['model'],'model_name':selected['name'],'feature_names':RAW,'engineered_features':ENGINEERED,'threshold':selected['threshold'],'fp_cost':args.fp_cost,'fn_cost':args.fn_cost,'validation_labels':y_val.to_numpy(),'validation_probabilities':selected['prob'],'validation_metrics':selected['metrics'],'validation_at_050':selected['at_050'],'test_metrics':test_metrics,'test_at_050':test_at_050,'baseline_validation_metrics':baseline_metrics,'model_comparison':[{k:r[k] for k in ('name','threshold','metrics','cv_pr_auc_mean','best_params','at_050','confidence_intervals')} for r in results],'validation_pr_curves':validation_pr_curves(y_val,results),'split_sizes':{'train':len(y_train),'validation':len(y_val),'test':len(y_test)},'random_state':42,'calibration_audit':calibration,'validation_calibration_audit':validation_calibration,'group_audit':group_results,'feature_group_importance':importance,'threshold_sweep':sweep,'validation_baselines':validation_baselines,'sensitivity_analysis':sensitivity,'model_difference':model_difference,'model_version':'uci-3month-v3','trained_at_utc':datetime.now(timezone.utc).isoformat(),'target_rate':float(y.mean()),'dataset_rows':len(y)}
     args.output.parent.mkdir(parents=True,exist_ok=True)
     joblib.dump(artifact,args.output)
+    save_pr_plot(artifact['validation_pr_curves'], ROOT / 'docs' / 'precision_recall.png',
+                 'Repayment-history model comparison: validation precision–recall', float(y_val.mean()))
     metadata = {key: artifact[key] for key in ('model_name','model_version','trained_at_utc','threshold','fp_cost','fn_cost','split_sizes','dataset_rows','target_rate','feature_names','validation_metrics','test_metrics','validation_baselines','sensitivity_analysis','model_difference')}
     (args.output.parent / 'model_metadata.json').write_text(json.dumps(metadata, indent=2), encoding='utf-8')
     save_demo_profiles(X_val, selected['model'], selected['threshold'], args.output.parent / 'demo_profiles.sqlite3')

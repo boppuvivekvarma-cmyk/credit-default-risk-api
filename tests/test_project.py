@@ -52,7 +52,8 @@ def test_demo_id_is_lookup_only():
 def test_evidence_routes_match_saved_artifact():
     client = TestClient(app)
     assert len(client.get('/api/threshold/sweep').json()['rows']) == 101
-    assert len(client.get('/api/model/comparison').json()['models']) == 4
+    assert {row['name'] for row in client.get('/api/model/comparison').json()['models']} == {
+        'Logistic Regression', 'SVM', 'Decision Tree', 'Random Forest', 'Gradient Boosting'}
     assert len(client.get('/api/cost/sensitivity').json()['rows']) == 6
     assert client.get('/api/baselines').json()['validation']['selected']['cost'] > 0
     assert client.get('/api/calibration').json()['test']['brier_score'] > 0
@@ -60,6 +61,9 @@ def test_evidence_routes_match_saved_artifact():
     assert client.get('/api/fairness').json()['groups']['age'][0]['flag_rate'] >= 0
     assert client.get('/api/meta').json()['split_sizes']['test'] == 6000
     assert client.get('/methodology').status_code == 200
+    assert client.get('/research').status_code == 200
+    assert client.get('/research/pr-curves/repayment').headers['content-type'] == 'image/png'
+    assert client.get('/research/pr-curves/six-month').headers['content-type'] == 'image/png'
 
 
 def test_six_month_id_and_entered_details_use_same_model():

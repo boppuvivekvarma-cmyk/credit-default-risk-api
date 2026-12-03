@@ -301,6 +301,36 @@
       }
     },
     {
+      "name": "SVM",
+      "threshold": 0.08,
+      "metrics": {
+        "accuracy": 0.2833333333333333,
+        "precision": 0.23298006107418717,
+        "recall": 0.9773926149208741,
+        "f1": 0.37626921961125614,
+        "roc_auc": 0.6616782004269909,
+        "pr_auc": 0.3548703197875847,
+        "brier_score": 0.16238855964088747,
+        "confusion_matrix": [
+          [
+            403,
+            4270
+          ],
+          [
+            30,
+            1297
+          ]
+        ],
+        "false_positives": 4270,
+        "false_negatives": 30,
+        "business_cost": 9140000.0
+      },
+      "cv_pr_auc": 0.35620753133742733,
+      "best_params": {
+        "model__estimator__C": 1.0
+      }
+    },
+    {
       "name": "Decision Tree",
       "threshold": 0.07,
       "metrics": {
@@ -396,5 +426,5 @@
     "validation": 6000,
     "test": 6000
   },
-  "trained_at_utc": "2026-12-02T04:58:46.671132+00:00"
+  "trained_at_utc": "2026-12-03T16:28:23.204221+00:00"
 }

@@ -1,5 +1,15 @@
 const list=document.querySelector('#profileList');
 const errorBox=document.querySelector('#profileError');
+if(location.pathname==='/research'){
+  document.title='ClearPath | Faculty evidence';
+  document.querySelector('.hero').classList.add('hidden');
+  document.querySelector('.notice').classList.add('hidden');
+  document.querySelector('#checkRisk').classList.add('hidden');
+  const research=document.querySelector('#research');
+  research.classList.remove('hidden');
+  research.open=true;
+  research.querySelector('summary').textContent='Faculty evidence: models, thresholds and costs';
+}
 const payKeys=['PAY_3','PAY_2','PAY_0'];
 async function apiFetch(url,options){
   for(let attempt=0;attempt<3;attempt++){
@@ -324,3 +334,12 @@ document.querySelector('#sixMonthForm').addEventListener('submit',async event=>{
   button.disabled=true;button.textContent='Estimating…';
   try{const response=await apiFetch('/six-month/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});if(!response.ok)throw new Error('Check the amounts and try again.');const result=await response.json();showSixResult(result,features,'Entered six-month details')}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Estimate missed-payment chance'}
 });
+if(location.pathname==='/research'){
+  apiFetch('/six-month/model-info').then(response=>{
+    if(!response.ok)throw new Error('Six-month results unavailable');
+    return response.json();
+  }).then(info=>{
+    const validation=info.validation_metrics;
+    document.querySelector('#sixFacultySummary').textContent=`${info.model_name} was selected from five classifiers by lowest validation business cost. Its review threshold is ${(info.threshold*100).toFixed(0)}%. With assumed false-alarm cost 2,000 and missed-default cost 20,000, validation produced ${numberFormat(validation.false_positives)} false alarms and ${numberFormat(validation.false_negatives)} missed defaults, costing ${numberFormat(validation.business_cost)} assumed units. Validation PR-AUC was ${validation.pr_auc.toFixed(3)}; held-out test PR-AUC was ${info.test_metrics.pr_auc.toFixed(3)}. The threshold was frozen before test evaluation.`;
+  }).catch(error=>{document.querySelector('#sixFacultySummary').textContent=error.message});
+}

@@ -4,6 +4,8 @@ Educational FastAPI and scikit-learn project for the official problem: predict n
 
 Live app: https://credit-default-risk-api-vivek.onrender.com/
 
+Faculty evidence dashboard: https://credit-default-risk-api-vivek.onrender.com/research
+
 API docs: https://credit-default-risk-api-vivek.onrender.com/docs
 
 Source: https://github.com/boppuvivekvarma-cmyk/credit-default-risk-api
@@ -27,11 +29,21 @@ The six-month model omits repayment-status codes because a person usually cannot
 | Default recall | 93.0% | 93.4% |
 | Assumed total cost | 8,750,000 | 8,674,000 |
 
-Six-month test confusion matrix: `[[1216, 3457], [88, 1239]]`. The low accuracy at the cost rule (40.9%) reflects many false alarms under the assumed 10:1 missed-default cost. The earlier three-month model and its analysis remain accessible in the project-evidence section and through the original API endpoints.
+Six-month test confusion matrix: `[[1216, 3457], [88, 1239]]`. The low accuracy at the cost rule (40.9%) reflects many false alarms under the assumed 10:1 missed-default cost. The earlier three-month model and its analysis remain accessible on the separate faculty dashboard and through the original API endpoints.
 
 ## Earlier three-month model result
 
-Fixed seed 42, stratified 18,000/6,000/6,000 train/validation/test split. Four classifiers share the splits and training-only preprocessing. Each gets a two-candidate, three-fold training cross-validation search for PR-AUC. Model and threshold are selected on validation cost; test is evaluated once afterward. The chosen model is **Gradient Boosting** with a **9% review threshold** on a 0.00–1.00 grid at 0.01 steps. It is chosen for minimum validation cost under the assumptions below; Random Forest has slightly higher validation PR-AUC, and the paired bootstrap interval does not establish a ranking difference.
+Fixed seed 42, stratified 18,000/6,000/6,000 train/validation/test split. Five classifiers—Logistic Regression, SVM, Decision Tree, Random Forest, and Gradient Boosting—share the splits and training-only preprocessing. SVM probabilities are calibrated on training folds. Each gets a two-candidate, three-fold training cross-validation search for PR-AUC. Model and threshold are selected on validation cost; test is evaluated once afterward. The chosen model is **Gradient Boosting** with a **9% review threshold** on a 0.00–1.00 grid at 0.01 steps. It is chosen for minimum validation cost under the assumptions below; Random Forest has slightly higher validation PR-AUC, and the paired bootstrap interval does not establish a ranking difference.
+
+| Classifier | Three-month validation PR-AUC | Three-month validation cost | Six-month validation PR-AUC | Six-month validation cost |
+| --- | ---: | ---: | ---: | ---: |
+| Logistic Regression | 0.4902 | 9,162,000 | 0.3821 | 9,130,000 |
+| SVM | 0.4883 | 9,200,000 | 0.3549 | 9,140,000 |
+| Decision Tree | 0.5188 | 8,736,000 | 0.4001 | 9,176,000 |
+| Random Forest | 0.5537 | 8,574,000 | 0.4553 | **8,750,000** |
+| Gradient Boosting | 0.5513 | **8,522,000** | 0.4557 | 8,920,000 |
+
+Costs use each candidate's own validation-selected threshold and the same illustrative cost matrix. Measured [three-month PR curves](docs/precision_recall.png) and [six-month PR curves](docs/six_month_precision_recall.png) are saved with the project.
 
 | Metric | Validation | Held-out test |
 | --- | ---: | ---: |
@@ -79,7 +91,7 @@ Invoke-RestMethod http://127.0.0.1:8000/predict -Method Post -ContentType 'appli
 
 ## Application and API
 
-The page leads with the two six-month options. The earlier three-month decision rule, threshold slider, cost matrix, model comparison, sensitivity, reliability and descriptive group checks remain in an expandable research section. The original sample browser remains in the code for compatibility with its API but is hidden from the main page. Dataset ID lookup uses six months and never shows a visitor's personal account.
+The customer page leads with the two six-month options and hides technical details. The separate `/research` faculty dashboard exposes the earlier three-month decision rule, threshold slider, cost matrix, five-model comparison, precision–recall curves, sensitivity, reliability and descriptive group checks. The original sample browser remains in the code for compatibility with its API but is hidden from the customer page. Dataset ID lookup uses six months and never shows a visitor's personal account.
 
 Existing routes remain: `/health`, `/model-info`, `/predict`, `/optimize-threshold`, `/assessment`, `/demo-profiles`, `/demo-profiles/{id}`, `/demo-records/random`, `/demo-records/{id}`, and `/docs`. New evidence routes: `/api/meta`, `/api/model/comparison`, `/api/threshold/sweep`, `/api/cost/optimal`, `/api/cost/sensitivity`, `/api/baselines`, `/api/calibration`, `/api/importance`, and `/api/fairness`. `/predict` has basic per-process rate limiting. The app is same-origin, so cross-origin browser calls are intentionally not enabled. `/assessment` needs `DATABASE_URL` for durable PostgreSQL storage on Render; otherwise Render returns a prediction with `record_saved: false`.
 

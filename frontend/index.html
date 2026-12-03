@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f8f6">
   <title>ClearPath | Credit default decisions</title>
-  <link rel="stylesheet" href="/static/styles.css?v=12">
-  <script src="/static/app.js?v=12" defer></script>
+  <link rel="stylesheet" href="/static/styles.css?v=13">
+  <script src="/static/app.js?v=13" defer></script>
 </head>
 <body>
   <header class="site-header"><a class="brand" href="/" aria-label="ClearPath home"><span class="brand-mark">C</span><span>ClearPath</span></a><span class="header-note">Credit risk demonstration</span></header>
@@ -32,6 +32,8 @@
     </section>
     <details id="research" class="research-details hidden"><summary>View the earlier three-month model and cost analysis</summary>
     <p class="research-note">This is the earlier three-month repayment-status model. It is separate from the six-month bills-and-payments model used by the two options above.</p>
+    <section class="evidence-panel" aria-labelledby="pr-curve-title"><p class="eyebrow">Faculty evidence</p><h2 id="pr-curve-title">Precision–recall curves</h2><p class="evidence-intro">Each line uses measured validation predictions. The dashed line is the default rate. These plots compare Logistic Regression, SVM, Decision Tree, Random Forest and Gradient Boosting on each feature set.</p><div class="pr-figures"><figure><img src="/research/pr-curves/repayment" alt="Validation precision–recall curves for five repayment-history classifiers"><figcaption>Repayment-history comparison</figcaption></figure><figure><img src="/research/pr-curves/six-month" alt="Validation precision–recall curves for five bills-and-payments classifiers"><figcaption>Six-month bills and payments comparison</figcaption></figure></div></section>
+    <section class="evidence-panel" aria-labelledby="six-faculty-title"><p class="eyebrow">Current customer-page rule</p><h2 id="six-faculty-title">Six-month decision rule</h2><p id="sixFacultySummary" class="evidence-intro">Loading measured results…</p><p class="small-note">The review flag is an educational result under hypothetical costs. It is not shown as a bank grade or lending decision on the customer page.</p></section>
     <section id="keyResult" class="evidence-panel" aria-labelledby="key-title">
       <p class="eyebrow">Project result</p><h2 id="key-title">The decision rule and its tradeoff</h2>
       <p class="evidence-intro">The model estimates next-month default from historical records. A review threshold decides which records to flag. Lower thresholds catch more defaults but also create more false alarms.</p>
@@ -67,7 +69,7 @@
     </section>
     <section class="project-section hidden" id="project" aria-labelledby="project-title"><p class="eyebrow">For the project evaluation</p><h2 id="project-title">How this demonstration works</h2><p>The page reads a selected sample record from the demo database. A trained model estimates next-month default risk from its recent repayment history. The sections below show the measured model results and the assumed-cost calculation.</p>
       <details id="modelDetails"><summary>View model results and cost analysis</summary><div class="lab-content">
-        <div class="lab-card"><h3>Measured model comparison</h3><p>Validation results from the four classifiers. PR-AUC measures how well a model ranks default cases.</p><div id="modelComparison" class="comparison-list" aria-live="polite">Loading results…</div><p id="testAccuracy" class="small-note"></p></div>
+        <div class="lab-card"><h3>Measured model comparison</h3><p>Validation results from the five classifiers. PR-AUC measures how well a model ranks default cases.</p><div id="modelComparison" class="comparison-list" aria-live="polite">Loading results…</div><p id="testAccuracy" class="small-note"></p></div>
         <div class="lab-card"><h3>Change the assumed costs</h3><p>These are example cost units, not bank prices. Changing them recalculates the review rule using saved validation results.</p><form id="costForm" class="cost-form"><label class="field"><span>Cost of a false alarm</span><input type="number" name="false_positive_cost" min="1" step="any" value="2000" required></label><label class="field"><span>Cost of a missed default</span><input type="number" name="false_negative_cost" min="1" step="any" value="20000" required></label><button class="button primary" type="submit">Calculate</button></form><div id="costOutput" class="cost-output" aria-live="polite"></div></div>
         <div class="lab-card wide"><h3>Compare the three sample records</h3><p id="comparisonPolicy">Loading the saved review rule…</p><div id="comparisonCards" class="comparison-cards" aria-live="polite">Loading comparison…</div><p class="small-note">These records were selected to show different patterns. They do not represent all customers.</p></div>
         <div class="lab-card"><h3>Which inputs mattered most?</h3><p>Measured by shuffling related inputs on validation data and checking the drop in PR-AUC.</p><div id="importanceBars" class="importance-bars">Loading measured importance…</div><p class="small-note">This describes the model overall. It does not explain one person's result.</p></div>

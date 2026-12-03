@@ -1,7 +1,7 @@
 {
   "model_name": "Gradient Boosting",
-  "model_version": "uci-3month-v2",
-  "trained_at_utc": "2026-12-02T03:12:52.841385+00:00",
+  "model_version": "uci-3month-v3",
+  "trained_at_utc": "2026-12-03T16:26:02.490456+00:00",
   "threshold": 0.09,
   "fp_cost": 2000,
   "fn_cost": 20000,

@@ -57,6 +57,18 @@ def start_database():
 def home():
     return FileResponse(FRONTEND / 'index.html')
 
+@app.get('/research', include_in_schema=False)
+def faculty_research():
+    """Separate faculty evidence view; the customer landing page stays simple."""
+    return FileResponse(FRONTEND / 'index.html')
+
+@app.get('/research/pr-curves/{view}', include_in_schema=False)
+def precision_recall_figure(view: str):
+    images = {'repayment': 'precision_recall.png', 'six-month': 'six_month_precision_recall.png'}
+    if view not in images:
+        raise HTTPException(404, detail='Chart not found')
+    return FileResponse(Path(__file__).resolve().parent / 'docs' / images[view], media_type='image/png')
+
 @app.get('/methodology', include_in_schema=False)
 def methodology_file():
     return FileResponse(Path(__file__).resolve().parent / 'docs' / 'METHODOLOGY.md',
