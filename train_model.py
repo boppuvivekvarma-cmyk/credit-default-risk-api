@@ -164,49 +164,6 @@ def group_audit(y, prob, threshold, demographics):
                                      'flag_rate': float(predicted[mask].mean())})
     return output
 
-def save_demo_profiles(X_examples, model, threshold, destination):
-    """Package illustrative validation rows; this does not affect model selection."""
-    delays = X_examples[['PAY_0', 'PAY_2', 'PAY_3']].gt(0).sum(axis=1)
-    usable = X_examples[RAW].notna().all(axis=1)
-    usable &= X_examples[['BILL_AMT1', 'BILL_AMT2', 'BILL_AMT3']].gt(0).all(axis=1)
-    usable &= X_examples[['PAY_AMT1', 'PAY_AMT2', 'PAY_AMT3']].gt(0).all(axis=1)
-    probabilities = pd.Series(model.predict_proba(X_examples)[:, 1], index=X_examples.index)
-    profiles = [
-        ('steady', 'No reported delay', 'Three recent months without a reported repayment delay.', (delays == 0) & (probabilities < threshold)),
-        ('one_delay', 'One delayed month', 'One of the three recent months has a repayment delay.', (delays == 1) & (probabilities >= threshold) & (probabilities < .3)),
-        ('repeated_delays', 'Repeated delays', 'More than one recent month has a repayment delay.', (delays >= 2) & (probabilities >= .3)),
-    ]
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(destination) as connection:
-        connection.execute('DROP TABLE IF EXISTS demo_profiles')
-        connection.execute('''CREATE TABLE demo_profiles (
-            profile_id TEXT PRIMARY KEY, title TEXT NOT NULL, summary TEXT NOT NULL,
-            features_json TEXT NOT NULL, display_order INTEGER NOT NULL
-        )''')
-        for order, (profile_id, title, summary, pattern) in enumerate(profiles, 1):
-            matches = X_examples.loc[usable & pattern, RAW]
-            if matches.empty:
-                raise ValueError(f'No usable historical row for {profile_id}')
-            row = matches.iloc[0]
-            features = {name: float(row[name]) for name in RAW}
-            connection.execute('INSERT INTO demo_profiles VALUES (?, ?, ?, ?, ?)',
-                               (profile_id, title, summary, json.dumps(features), order))
-
-def save_demo_records(X_test, destination):
-    """Package anonymous held-out inputs for live demonstration, without labels."""
-    usable = X_test[RAW].notna().all(axis=1)
-    usable &= X_test.LIMIT_BAL.gt(0)
-    usable &= X_test[['PAY_0', 'PAY_2', 'PAY_3']].apply(lambda col: col.between(-2, 8)).all(axis=1)
-    usable &= X_test[['PAY_AMT1', 'PAY_AMT2', 'PAY_AMT3']].ge(0).all(axis=1)
-    records = X_test.loc[usable, RAW].sample(frac=1, random_state=42)
-    with sqlite3.connect(destination) as connection:
-        connection.execute('DROP TABLE IF EXISTS demo_records')
-        connection.execute('CREATE TABLE demo_records (sample_id TEXT PRIMARY KEY, features_json TEXT NOT NULL)')
-        connection.executemany('INSERT INTO demo_records VALUES (?, ?)',
-            ((f'S-{position:04d}', json.dumps({name: float(row[name]) for name in RAW}))
-             for position, (_, row) in enumerate(records.iterrows(), 1)))
-    return len(records)
-
 def group_permutation_audit(model, X_val, y_val):
     """Measure validation PR-AUC loss when one related input group is shuffled."""
     groups = {'Repayment status': ['PAY_0', 'PAY_2', 'PAY_3'],
@@ -299,24 +256,6 @@ def validation_pr_curves(labels, results):
                                'average_precision': float(average_precision_score(labels, probabilities))}
     return curves
 
-def save_pr_plot(curves, destination, title, baseline_rate):
-    """Render validation curves from measured points, without using test labels."""
-    import matplotlib.pyplot as plt
-    fig, ax = plt.subplots(figsize=(8, 6))
-    for name, values in curves.items():
-        ax.plot(values['recall'], values['precision'], linewidth=1.5,
-                label=f"{name} (AP {values['average_precision']:.3f})")
-    ax.axhline(baseline_rate, color='#777777', linestyle='--', linewidth=1,
-               label=f'Class prevalence ({baseline_rate:.3f})')
-    ax.set(xlim=(0, 1), ylim=(0, 1), xlabel='Recall for default',
-           ylabel='Precision for default', title=title)
-    ax.grid(alpha=.2)
-    ax.legend(loc='upper right', fontsize=8)
-    fig.tight_layout()
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(destination, dpi=150)
-    plt.close(fig)
-
 def train_six_month(data_path, output_path, fp_cost, fn_cost):
     """Train one shared model for ID lookup and manual six-month inputs."""
     workbook = pd.read_excel(data_path, header=1, engine='xlrd')
@@ -363,6 +302,9 @@ def train_six_month(data_path, output_path, fp_cost, fn_cost):
         'validation_metrics': selected['metrics'], 'test_metrics': test_metrics,
         'test_at_050': evaluate(y_test, test_probability, .5, fp_cost, fn_cost),
         'validation_calibration': calibration_audit(y_val, selected['probability'], float(y_train.mean())),
+        'validation_labels': y_val.to_numpy(),
+        'validation_probabilities': selected['probability'],
+        'threshold_sweep': threshold_sweep(y_val, selected['probability'], fp_cost, fn_cost),
         'test_calibration': calibration_audit(y_test, test_probability, float(y_train.mean())),
         'model_comparison': [{key: row[key] for key in ('name', 'threshold', 'metrics', 'cv_pr_auc', 'best_params')}
                              for row in results],
@@ -372,8 +314,6 @@ def train_six_month(data_path, output_path, fp_cost, fn_cost):
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(artifact, output_path)
-    save_pr_plot(artifact['validation_pr_curves'], ROOT / 'docs' / 'six_month_precision_recall.png',
-                 'Six-month model comparison: validation precision–recall', float(y_val.mean()))
     metadata = {key: artifact[key] for key in ('model_name', 'model_version', 'feature_names',
                 'engineered_features', 'threshold', 'fp_cost', 'fn_cost', 'validation_metrics',
                 'test_metrics', 'test_at_050', 'validation_calibration', 'test_calibration',
@@ -387,7 +327,6 @@ def train_six_month(data_path, output_path, fp_cost, fn_cost):
         connection.executemany('INSERT INTO historical_records VALUES (?, ?)',
             ((int(workbook.loc[index, 'ID']), json.dumps({key: float(row[key]) for key in SIX_RAW}))
              for index, row in X.iterrows()))
-    build_employee_index(db_path, artifact)
     print('Six-month selected:', selected['name'], 'threshold:', selected['threshold'])
     print('Six-month validation:', json.dumps(selected['metrics']))
     print('Six-month untouched test:', json.dumps(test_metrics))
@@ -396,35 +335,6 @@ def train_six_month(data_path, output_path, fp_cost, fn_cost):
     print('Six-month artifact:', output_path)
 
 
-def build_employee_index(db_path, artifact):
-    """Score all historical rows once so the demo can sort all 30,000 records."""
-    with sqlite3.connect(db_path) as connection:
-        connection.execute('DROP TABLE IF EXISTS employee_case_index')
-        connection.execute('''CREATE TABLE employee_case_index (
-            dataset_id INTEGER PRIMARY KEY, probability REAL NOT NULL,
-            flagged INTEGER NOT NULL, underpaid_months INTEGER NOT NULL,
-            total_paid_inr REAL NOT NULL
-        )''')
-        cursor = connection.execute('SELECT dataset_id, features_json FROM historical_records ORDER BY dataset_id')
-        while batch := cursor.fetchmany(1000):
-            records = [json.loads(row[1]) for row in batch]
-            frame = pd.DataFrame([{key: record[key] for key in SIX_RAW} for record in records])
-            probabilities = artifact['pipeline'].predict_proba(frame)[:, 1]
-            indexed = []
-            for (dataset_id, _), record, probability in zip(batch, records, probabilities):
-                underpaid = sum(record[f'BILL_AMT{i}'] > 0 and
-                                record[f'PAY_AMT{i}'] < record[f'BILL_AMT{i}']
-                                for i in range(1, 7))
-                total_paid = sum(record[f'PAY_AMT{i}'] for i in range(1, 7)) * 2.81
-                indexed.append((dataset_id, float(probability),
-                                int(probability >= artifact['threshold']),
-                                underpaid, round(total_paid, 2)))
-            connection.executemany('INSERT INTO employee_case_index VALUES (?, ?, ?, ?, ?)', indexed)
-        connection.execute('CREATE INDEX employee_risk_desc ON employee_case_index(probability DESC)')
-        connection.execute('CREATE INDEX employee_risk_asc ON employee_case_index(probability ASC)')
-        connection.execute('CREATE INDEX employee_underpaid ON employee_case_index(underpaid_months DESC)')
-        connection.execute('CREATE INDEX employee_paid ON employee_case_index(total_paid_inr DESC)')
-
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--data',type=Path,default=ROOT/'default of credit card clients.xls')
@@ -432,18 +342,7 @@ def main():
     p.add_argument('--fp-cost',type=float,default=2000)
     p.add_argument('--fn-cost',type=float,default=20000)
     p.add_argument('--six-month', action='store_true', help='Train the shared six-month ID/manual model')
-    p.add_argument('--build-employee-index', action='store_true',
-                   help='Refresh sorted case index from the saved six-month model; does not retrain')
     args=p.parse_args()
-    if args.build_employee_index:
-        artifact = joblib.load(ROOT / 'model_6month.pkl')
-        db_path = ROOT / 'six_month_records.sqlite3'
-        if not db_path.is_file(): p.error('six_month_records.sqlite3 is missing')
-        build_employee_index(db_path, artifact)
-        with sqlite3.connect(db_path) as connection:
-            print('Indexed historical cases:', connection.execute(
-                'SELECT COUNT(*) FROM employee_case_index').fetchone()[0])
-        return
     if not np.isfinite([args.fp_cost,args.fn_cost]).all() or min(args.fp_cost,args.fn_cost)<=0: p.error('Costs must be finite and positive')
     if args.six_month:
         destination = ROOT / 'model_6month.pkl' if args.output == ROOT / 'model.pkl' else args.output
@@ -510,12 +409,8 @@ def main():
     artifact={'pipeline':selected['model'],'model_name':selected['name'],'feature_names':RAW,'engineered_features':ENGINEERED,'threshold':selected['threshold'],'fp_cost':args.fp_cost,'fn_cost':args.fn_cost,'validation_labels':y_val.to_numpy(),'validation_probabilities':selected['prob'],'validation_metrics':selected['metrics'],'validation_at_050':selected['at_050'],'test_metrics':test_metrics,'test_at_050':test_at_050,'baseline_validation_metrics':baseline_metrics,'model_comparison':[{k:r[k] for k in ('name','threshold','metrics','cv_pr_auc_mean','best_params','at_050','confidence_intervals')} for r in results],'validation_pr_curves':validation_pr_curves(y_val,results),'split_sizes':{'train':len(y_train),'validation':len(y_val),'test':len(y_test)},'random_state':42,'calibration_audit':calibration,'validation_calibration_audit':validation_calibration,'group_audit':group_results,'feature_group_importance':importance,'threshold_sweep':sweep,'validation_baselines':validation_baselines,'sensitivity_analysis':sensitivity,'model_difference':model_difference,'model_version':'uci-3month-v3','trained_at_utc':datetime.now(timezone.utc).isoformat(),'target_rate':float(y.mean()),'dataset_rows':len(y)}
     args.output.parent.mkdir(parents=True,exist_ok=True)
     joblib.dump(artifact,args.output)
-    save_pr_plot(artifact['validation_pr_curves'], ROOT / 'docs' / 'precision_recall.png',
-                 'Repayment-history model comparison: validation precision–recall', float(y_val.mean()))
     metadata = {key: artifact[key] for key in ('model_name','model_version','trained_at_utc','threshold','fp_cost','fn_cost','split_sizes','dataset_rows','target_rate','feature_names','validation_metrics','test_metrics','validation_baselines','sensitivity_analysis','model_difference')}
     (args.output.parent / 'model_metadata.json').write_text(json.dumps(metadata, indent=2), encoding='utf-8')
-    save_demo_profiles(X_val, selected['model'], selected['threshold'], args.output.parent / 'demo_profiles.sqlite3')
-    count = save_demo_records(X_test, args.output.parent / 'demo_profiles.sqlite3')
     print('Selected:',selected['name'],'validation threshold:',selected['threshold'])
     print('Validation at 0.50:',json.dumps(selected['at_050']))
     print('Validation optimized:',json.dumps(selected['metrics']))
@@ -525,8 +420,6 @@ def main():
     print('Test group audit (aggregate, not model inputs):',json.dumps(group_results))
     print('Validation group permutation importance:',json.dumps(importance))
     print('Saved:',args.output)
-    print('Saved anonymous demo profiles:', args.output.parent / 'demo_profiles.sqlite3')
-    print('Saved held-out anonymous demo records:', count)
 if __name__=='__main__':
     import sys
     sys.modules['train_model'] = sys.modules['__main__']
