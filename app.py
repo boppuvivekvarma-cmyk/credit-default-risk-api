@@ -68,9 +68,29 @@ def customer_inputs():
 
 
 def show_single(low_threshold):
-    """Score one entered record and explain the two assumed costs."""
+    """Review one uploaded row or a manually entered account."""
     st.title('Review one account')
-    st.caption('Enter a customer record to estimate next-month default risk. No record is saved.')
+    st.caption('Use an exported account row when available. Nothing is saved by this app.')
+    st.warning('Educational demo: use anonymized sample data only, not real customer records.')
+    method = st.radio('Account details', ['Upload a CSV row', 'Enter details manually'], horizontal=True)
+    if method == 'Upload a CSV row':
+        download_template()
+        upload = st.file_uploader('Choose a CSV containing one account', type='csv')
+        if upload is None:
+            return
+        data = read_upload(upload)
+        if data is None:
+            return
+        if len(data) != 1:
+            st.error('This page accepts exactly one account. Use Review a file for multiple rows.')
+            return
+        show_customer_result(data.iloc[0].to_dict(), low_threshold)
+        return
+    show_manual_entry(low_threshold)
+
+
+def show_manual_entry(low_threshold):
+    """Collect a manual account record and show its result."""
     with st.form('customer'):
         customer = customer_inputs()
         submitted = st.form_submit_button('Check default risk')
@@ -80,6 +100,26 @@ def show_single(low_threshold):
         st.warning('Enter the credit limit and all six months of bills, payments, and repayment codes.')
         return
     show_customer_result(customer, low_threshold)
+
+
+def download_template():
+    """Offer a blank CSV with the required column names only."""
+    template = pd.DataFrame(columns=['ID'] + MODEL_COLUMNS)
+    st.download_button('Download blank CSV template', template.to_csv(index=False),
+                       'credit_review_template.csv', 'text/csv')
+
+
+def read_upload(upload):
+    """Check an uploaded file before it reaches the scoring pipeline."""
+    try:
+        data = clean_data(pd.read_csv(upload), require_target=False)
+    except (ValueError, pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as error:
+        st.error(f'CSV could not be scored: {error}')
+        return None
+    if data.empty:
+        st.error('The uploaded CSV has no account rows.')
+        return None
+    return data
 
 
 def show_customer_result(customer, low_threshold):
@@ -108,32 +148,34 @@ def show_batch(low_threshold):
     """Validate, score, and download an uploaded CSV without saving it."""
     st.title('Review a customer file')
     st.warning('Educational demo: upload anonymized sample data only, not real customer records.')
+    download_template()
     upload = st.file_uploader('Upload a CSV with the required six-month columns', type='csv')
-    st.caption('Required: LIMIT_BAL, PAY_0 or PAY_1, PAY_2–6, BILL_AMT1–6, PAY_AMT1–6.')
+    st.caption('The blank template has every required heading. ID helps identify rows but is not used in scoring.')
     if upload is None:
         return
-    try:
-        data = clean_data(pd.read_csv(upload), require_target=False)
-    except (ValueError, pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as error:
-        st.error(f'CSV could not be scored: {error}')
-        return
-    if data.empty:
-        st.error('The uploaded CSV has no customer rows.')
+    data = read_upload(upload)
+    if data is None:
         return
     display_batch_results(data, low_threshold)
 
 
 def display_batch_results(data, low_threshold):
     """Show scored rows, expected loss, workload, and CSV download."""
+    data.insert(0, 'CSV row', range(2, len(data) + 2))
     data['default_probability'] = score(data)
     data['review_zone'] = zone(data['default_probability'], low_threshold, threshold)
     data['expected_loss'] = expected_loss(data['default_probability'], data['LIMIT_BAL'])
-    st.metric('Estimated loss across uploaded accounts (TWD)', f"{data['expected_loss'].sum():,.0f}")
-    st.subheader('Accounts to review first')
-    columns = ['ID'] if 'ID' in data else []
+    a, b = st.columns(2)
+    a.metric('Accounts in file', f'{len(data):,}')
+    b.metric('Estimated total loss (TWD)', f"{data['expected_loss'].sum():,.0f}")
+    st.subheader('Review queue')
+    group = st.selectbox('Show accounts', ['All', 'Manual Review', 'Reject', 'Approve'])
+    visible = data if group == 'All' else data[data['review_zone'] == group]
+    st.caption(f'{len(visible):,} accounts shown, ordered by estimated loss. The full scored file is available below.')
+    columns = ['CSV row'] + (['ID'] if 'ID' in data else [])
     columns += ['default_probability', 'review_zone', 'expected_loss']
-    st.dataframe(data.nlargest(10, 'expected_loss')[columns], hide_index=True, width='stretch')
-    st.write('Review groups:', data['review_zone'].value_counts().to_dict())
+    st.dataframe(visible.sort_values('expected_loss', ascending=False)[columns],
+                 hide_index=True, width='stretch')
     st.download_button('Download scored CSV', data.to_csv(index=False), 'scored_customers.csv', 'text/csv')
 
 
