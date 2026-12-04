@@ -307,6 +307,26 @@ function showSixTimeline(features){
   const list=document.querySelector('#sixResultObservations');list.replaceChildren();
   for(const observation of observations){const item=document.createElement('li');item.textContent=observation;list.append(item)}
 }
+let originalSample=null;
+function showSampleInsights(features,source){
+  const panel=document.querySelector('#sampleInsights');
+  const visible=source==='sample'||source==='sample_preview';
+  panel.classList.toggle('hidden',!visible);
+  if(!visible)return;
+  const first=features.BILL_AMT6,last=features.BILL_AMT1;
+  const change=(last-first)*INR_PER_TWD;
+  document.querySelector('#sampleBillChange').textContent=Math.abs(change)<.01?'Latest bill: about the same as Month 1.':`Latest bill: ${inrFormat.format(Math.abs(change))} ${change>0?'higher':'lower'} than Month 1.`;
+  const below=Array.from({length:6},(_,i)=>i+1).filter(i=>features[`BILL_AMT${i}`]>0&&features[`PAY_AMT${i}`]<features[`BILL_AMT${i}`]).length;
+  document.querySelector('#samplePaymentPattern').textContent=`Payment was below the full bill in ${below} of 6 months. This does not tell us whether the minimum due was paid.`;
+  const slider=document.querySelector('#samplePaymentSlider');
+  const paid=Math.max(0,Math.round(features.PAY_AMT1*INR_PER_TWD));
+  const bill=Math.max(0,Math.round(features.BILL_AMT1*INR_PER_TWD));
+  slider.min=String(paid);
+  slider.max=String(Math.min(1000000000,Math.max(bill*1.5,paid*1.5,paid+1000)));
+  slider.step='1';slider.value=String(paid);
+  document.querySelector('#samplePaymentAmount').textContent=inrFormat.format(paid);
+  document.querySelector('#sampleScenarioResult').textContent='Preview only — no record is saved. This does not promise a lower risk or a better credit score.';
+}
 function showSixResult(result,features,title,source,sampleId=null){
   currentSixResult={features:{...features},source,sampleId,reviewEnabled:result.review_enabled};
   document.querySelector('#sixMonthError').classList.add('hidden');
@@ -333,6 +353,7 @@ function showSixResult(result,features,title,source,sampleId=null){
     row.append(actions);history.append(row);
   }
   showSixTimeline(features);
+  showSampleInsights(features,source);
   document.querySelector('#sixMonthResult').classList.remove('hidden');
   document.querySelector('#sixMonthResult').scrollIntoView({behavior:'smooth',block:'start'});
 }
@@ -340,7 +361,22 @@ document.querySelector('#datasetIdForm').addEventListener('submit',async event=>
   event.preventDefault();const button=event.currentTarget.querySelector('button');const id=Number(document.querySelector('#datasetId').value);
   if(!Number.isInteger(id)||id<1||id>30000){showSixError('Enter a sample ID from 1 to 30,000.');return}
   button.disabled=true;button.textContent='Checking…';
-  try{const response=await apiFetch(`/six-month/by-id/${id}`);if(!response.ok)throw new Error('That sample ID could not be loaded.');const result=await response.json();showSixResult(result,result.features,`Sample record ${id}`,'sample',id)}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Check this record'}
+  try{const response=await apiFetch(`/six-month/by-id/${id}`);if(!response.ok)throw new Error('That sample ID could not be loaded.');const result=await response.json();originalSample=result;showSixResult(result,result.features,`Sample record ${id}`,'sample',id)}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Check this record'}
+});
+document.querySelector('#samplePaymentSlider').addEventListener('input',event=>{
+  document.querySelector('#samplePaymentAmount').textContent=inrFormat.format(Number(event.target.value));
+});
+document.querySelector('#sampleScenarioButton').addEventListener('click',async event=>{
+  if(!currentSixResult||!originalSample)return;
+  const button=event.currentTarget,output=document.querySelector('#sampleScenarioResult');
+  const features={...originalSample.features,PAY_AMT1:Number(document.querySelector('#samplePaymentSlider').value)/INR_PER_TWD};
+  button.disabled=true;output.textContent='Recalculating the hypothetical estimate…';
+  try{
+    const response=await apiFetch('/six-month/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});
+    if(!response.ok)throw new Error('This preview could not be calculated. Try again.');
+    const result=await response.json();
+    output.textContent=`Original estimate: ${(originalSample.estimated_default_probability*100).toFixed(1)}%. Hypothetical estimate: ${(result.estimated_default_probability*100).toFixed(1)}%. This changes only the Month 6 payment in a preview; no record is saved. A higher payment does not guarantee a lower estimate or a better credit score.`;
+  }catch(error){output.textContent=error.message}finally{button.disabled=false}
 });
 document.querySelector('#printSixSummary').addEventListener('click',()=>window.print());
 document.querySelector('#sixMonthForm').addEventListener('submit',async event=>{
