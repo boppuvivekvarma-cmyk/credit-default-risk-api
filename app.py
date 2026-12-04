@@ -26,39 +26,43 @@ def score(frame):
 def show_overview(low_threshold):
     """Summarize measured model results and review workload."""
     st.title('Credit risk review')
-    st.write('Historical credit-card default risk, with an assumed-cost review rule.')
+    st.caption('A decision-support workspace for reviewing credit-card default risk.')
+    st.subheader('Portfolio at a glance')
     a, b, c = st.columns(3)
     a.metric('Historical records', f"{saved['rows']:,}")
-    b.metric('Default rate', f"{saved['default_rate']:.1%}")
-    c.metric('Selected model', saved['model_name'])
-    st.write(f"Validation ROC-AUC: {saved['comparison'].iloc[:3].set_index('model').loc[saved['model_name'], 'roc_auc']:.3f}")
-    st.write(f'Chosen review threshold: {threshold:.0%}; low threshold: {low_threshold:.0%}.')
-    st.caption('Accuracy at 0.50 and cost-based threshold results answer different questions. Lower thresholds catch more defaults but create more false alarms.')
-    st.write('Candidate comparison on validation data at threshold 0.50:')
-    st.dataframe(saved['comparison'], hide_index=True)
+    b.metric('Observed default rate', f"{saved['default_rate']:.1%}")
+    c.metric('Cost-based threshold', f'{threshold:.0%}')
+    st.caption(f'Provisional approval below {low_threshold:.0%}; manual review below {threshold:.0%}; reject at or above it.')
     show_test_results()
+    st.subheader('Model comparison')
+    st.caption('Validation results at the standard 0.50 threshold. The final model was selected by ROC-AUC.')
+    st.dataframe(saved['comparison'], hide_index=True, width='stretch')
     workloads = pd.Series(zone(probabilities, low_threshold, threshold)).value_counts()
-    st.write('Validation review workload:')
-    st.dataframe(workloads.rename_axis('Provisional zone').reset_index(name='Records'), hide_index=True)
+    st.subheader('Review workload')
+    st.caption('Counts are measured on the saved validation set and change with the approval threshold in the sidebar.')
+    st.dataframe(workloads.rename_axis('Provisional zone').reset_index(name='Records'),
+                 hide_index=True, width='stretch')
 
 
 def show_test_results():
     """Present the final held-out results in plain view."""
     result = saved['test']
-    st.write('Final test results at the cost-based threshold:')
+    st.subheader('Held-out test results')
     a, b, c = st.columns(3)
     a.metric('Accuracy', f"{result['accuracy']:.1%}")
     b.metric('Default recall', f"{result['recall']:.1%}")
     c.metric('PR-AUC', f"{result['pr_auc']:.3f}")
-    st.write(f"False alarms: {result['false_positive']:,}; missed defaults: {result['false_negative']:,}.")
-    st.write(f"Assumed test cost: {result['total_cost']:,} units; estimated saving versus 0.50: "
-             f"{result['savings_vs_cost_at_050']:,} units.")
+    st.caption('Accuracy is lower here because the cost-based threshold catches more defaults and raises more false alarms.')
+    st.write(f"False alarms: **{result['false_positive']:,}** · Missed defaults: **{result['false_negative']:,}**")
+    st.write(f"Assumed cost: **{result['total_cost']:,} units** · At 0.50: **{result['cost_at_050']:,} units**")
+    st.caption(f"Estimated reduction under the assumed costs: {result['savings_vs_cost_at_050']:,} units.")
 
 
 def customer_inputs():
     """Collect only the 19 fields used by the final model."""
     values = {'LIMIT_BAL': st.number_input('Credit limit (Taiwan dollars)', min_value=1.0, value=None)}
-    st.caption('Month 1 is most recent. Repayment code: -2/-1 = no delay, 0 = current, positive = months delayed.')
+    st.caption('Month 1 is most recent. Enter six months of statements from the same customer.')
+    st.info('Repayment code: -2 or -1 means no delay, 0 means current, and a positive number is months delayed.')
     for month in range(1, 7):
         columns = st.columns(3)
         values[f'PAY_{month}'] = columns[0].selectbox(f'Month {month} repayment code', list(range(-2, 9)), index=None)
@@ -70,6 +74,7 @@ def customer_inputs():
 def show_single(low_threshold):
     """Score one entered record and explain the two assumed costs."""
     st.title('Single customer')
+    st.caption('Enter a customer record to estimate next-month default risk. No record is saved.')
     with st.form('customer'):
         customer = customer_inputs()
         submitted = st.form_submit_button('Check default risk')
@@ -85,12 +90,16 @@ def show_customer_result(customer, low_threshold):
     """Display one prediction with human-review and explanation caveats."""
     probability = float(score(pd.DataFrame([customer]))[0])
     decision = zone([probability], low_threshold, threshold)[0]
-    st.metric('Estimated next-month default probability', f'{probability:.1%}')
-    st.info(f'Provisional zone: {decision}. A credit officer must make the final decision.')
-    st.write(f'Expected loss: {expected_loss(probability, customer["LIMIT_BAL"]):,.0f} Taiwan dollars (simplified).')
+    st.subheader('Review result')
+    a, b = st.columns(2)
+    a.metric('Next-month default probability', f'{probability:.1%}')
+    b.metric('Provisional decision', decision)
+    st.caption('A credit officer makes the final lending decision.')
+    st.write(f'Estimated loss if approved: **{expected_loss(probability, customer["LIMIT_BAL"]):,.0f} TWD** (simplified).')
     st.write(f'Assumed cost if approved: {probability * COST_FALSE_NEGATIVE:,.0f} units; '
              f'if rejected: {(1 - probability) * COST_FALSE_POSITIVE:,.0f} units.')
-    st.write('Approximate risk-raising factors from a separate Logistic Regression explanation model:')
+    st.subheader('What influenced the risk estimate')
+    st.caption('These approximate factors come from a separate Logistic Regression explanation model.')
     reasons = explain_customer(saved['explainer'], customer)
     for reason in reasons:
         st.write('•', reason)
@@ -124,8 +133,8 @@ def display_batch_results(data, low_threshold):
     data['review_zone'] = zone(data['default_probability'], low_threshold, threshold)
     data['expected_loss'] = expected_loss(data['default_probability'], data['LIMIT_BAL'])
     st.metric('Portfolio expected loss (simplified TWD)', f"{data['expected_loss'].sum():,.0f}")
-    st.write('Customers with the ten highest estimated losses:')
-    st.dataframe(data.nlargest(10, 'expected_loss'), hide_index=True)
+    st.subheader('Highest estimated losses')
+    st.dataframe(data.nlargest(10, 'expected_loss'), hide_index=True, width='stretch')
     st.write('Zone workload:', data['review_zone'].value_counts().to_dict())
     st.download_button('Download scored CSV', data.to_csv(index=False), 'scored_customers.csv', 'text/csv')
 
@@ -133,6 +142,7 @@ def display_batch_results(data, low_threshold):
 def show_simulator():
     """Recalculate validation errors and costs under changed assumptions."""
     st.title('Cost simulator')
+    st.caption('Move the sliders to see measured tradeoffs on the saved validation set. Amounts are assumed cost units.')
     false_positive_cost = st.slider('Cost of a false alarm', 1000, 100000, COST_FALSE_POSITIVE, 1000)
     false_negative_cost = st.slider('Cost of a missed default', 1000, 200000, COST_FALSE_NEGATIVE, 1000)
     table = threshold_table(labels, probabilities, false_positive_cost, false_negative_cost)
@@ -144,8 +154,8 @@ def show_simulator():
     a.metric('Assumed total cost', f'{cost:,.0f}')
     b.metric('Missed defaults', measured['false_negative'])
     c.metric('False alarms', measured['false_positive'])
-    st.write(f'Validation approval rate at this threshold: {(probabilities < chosen).mean():.1%}. '
-             f'Lowest-cost threshold under these assumptions: {optimal:.0%}.')
+    st.write(f'Validation approval rate: **{(probabilities < chosen).mean():.1%}** · '
+             f'Lowest-cost threshold under these assumptions: **{optimal:.0%}**')
     show_cost_chart(table, optimal, chosen)
     st.caption('Cost matrix: TN=0, TP=0, FP=the false-alarm slider, FN=the missed-default slider.')
 

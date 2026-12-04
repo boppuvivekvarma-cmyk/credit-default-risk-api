@@ -2,6 +2,8 @@
 !Dockerfile
 !requirements.txt
 !app.py
+!.streamlit
+!.streamlit/config.toml
 !src
 !src/**
 !models
