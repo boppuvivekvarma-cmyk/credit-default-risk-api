@@ -63,8 +63,8 @@ function renderHistory(features){
     }
     barCell.append(bars);row.append(barCell);
     const action=document.createElement('td');const update=document.createElement('button');
-    update.type='button';update.className='employee-row-update';update.textContent='Update';
-    update.setAttribute('aria-label',`Update Month ${month.number}`);
+    update.type='button';update.className='employee-row-update';update.textContent='Preview change';
+    update.setAttribute('aria-label',`Preview change to Month ${month.number}`);
     update.addEventListener('click',()=>openEmployeeEdit(month.number));
     action.append(update);row.append(action);tbody.append(row);
   }
@@ -92,7 +92,7 @@ function renderCase(record,edited=false){
     renderHistory(record.features);
     document.querySelector('#caseContent').classList.remove('hidden');
     document.querySelector('#employeeEditForm').classList.add('hidden');
-    setText('#employeeEditNote',edited?'This preview was recalculated. The source dataset and other visitors’ views are unchanged.':'');
+    setText('#employeeEditNote',edited?'Preview recalculated. No record was saved; the source dataset and other visitors’ views are unchanged.':'');
 }
 async function openCase(id){
   const error=document.querySelector('#caseError');error.textContent='';
@@ -106,7 +106,7 @@ function openEmployeeEdit(month){
   if(!currentRecord)return;
   const form=document.querySelector('#employeeEditForm'),key=7-month;
   form.dataset.month=String(month);
-  setText('#employeeEditTitle',`Update Month ${month}`);
+  setText('#employeeEditTitle',`Preview a change to Month ${month}`);
   form.elements.bill.value=(currentRecord.features[`BILL_AMT${key}`]*INR_PER_TWD).toFixed(2);
   form.elements.paid.value=(currentRecord.features[`PAY_AMT${key}`]*INR_PER_TWD).toFixed(2);
   setText('#employeeEditError','');form.classList.remove('hidden');

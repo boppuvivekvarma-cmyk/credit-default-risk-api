@@ -312,7 +312,7 @@ function showSixResult(result,features,title,source,sampleId=null){
   document.querySelector('#sixMonthError').classList.add('hidden');
   document.querySelector('#monthEditForm').classList.add('hidden');
   const editNote=document.querySelector('#sixEditNote');
-  editNote.textContent=source==='manual'?'You can edit a month here. These entries are not saved.':source==='sample_preview'?'Edited preview only. The source dataset and other visitors’ views have not changed.':'Update recalculates a preview in this browser. The source dataset is not changed.';
+  editNote.textContent=source==='manual'?'You can edit a month here. These entries are not saved.':source==='sample_preview'?'Preview recalculated. No record was saved; the source dataset and other visitors’ views are unchanged.':'Changes recalculate a preview in this browser. No record is saved.';
   editNote.classList.toggle('hidden',!editNote.textContent);
   document.querySelector('#sixResultTitle').textContent=title;
   const percentage=result.estimated_default_probability*100;
@@ -329,7 +329,7 @@ function showSixResult(result,features,title,source,sampleId=null){
     const datasetMonth=7-month;const row=document.createElement('div');row.className='six-history-row';
     for(const value of [`Month ${month}`,inr(features[`BILL_AMT${datasetMonth}`]),inr(features[`PAY_AMT${datasetMonth}`])]){const span=document.createElement('span');span.textContent=value;row.append(span)}
     const actions=document.createElement('div');actions.className='month-actions';
-    const button=document.createElement('button');button.type='button';button.textContent=source==='manual'?'Edit':'Update';button.setAttribute('aria-label',`Update Month ${month}`);button.addEventListener('click',()=>openMonthEdit(month));actions.append(button);
+    const button=document.createElement('button');button.type='button';button.textContent=source==='manual'?'Edit':'Preview change';button.setAttribute('aria-label',`Preview change to Month ${month}`);button.addEventListener('click',()=>openMonthEdit(month));actions.append(button);
     row.append(actions);history.append(row);
   }
   showSixTimeline(features);
@@ -353,8 +353,8 @@ function openMonthEdit(month){
   if(!currentSixResult)return;
   const form=document.querySelector('#monthEditForm'),key=7-month;
   form.dataset.month=String(month);
-  document.querySelector('#monthEditTitle').textContent=`Update Month ${month}`;
-  document.querySelector('#monthEditHelp').textContent='Change these amounts to recalculate this preview. The historical dataset and other visitors’ views are not changed.';
+  document.querySelector('#monthEditTitle').textContent=`Preview a change to Month ${month}`;
+  document.querySelector('#monthEditHelp').textContent='Preview only — no record is saved. Change these amounts to recalculate the estimate. The historical dataset and other visitors’ views are unchanged.';
   form.elements.bill.value=(currentSixResult.features[`BILL_AMT${key}`]*INR_PER_TWD).toFixed(2);
   form.elements.paid.value=(currentSixResult.features[`PAY_AMT${key}`]*INR_PER_TWD).toFixed(2);
   document.querySelector('#monthEditError').classList.add('hidden');
@@ -383,7 +383,7 @@ document.querySelector('#monthEditForm').addEventListener('submit',async event=>
       showSixResult(result,features,`Edited preview of sample record ${sampleId}`,'sample_preview',sampleId);
     }
   }catch(cause){error.textContent=cause.message;error.classList.remove('hidden')}
-  finally{button.disabled=false;button.textContent='Update preview'}
+  finally{button.disabled=false;button.textContent='Recalculate preview'}
 });
 if(location.pathname==='/research'){
   apiFetch('/six-month/model-info').then(response=>{
