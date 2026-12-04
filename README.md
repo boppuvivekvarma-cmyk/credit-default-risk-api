@@ -4,6 +4,8 @@ Educational FastAPI and scikit-learn project for the official problem: predict n
 
 Live app: https://credit-default-risk-api-vivek.onrender.com/
 
+The customer page includes a complaint box for feedback about this educational app. Visitors select an issue, describe it, and receive a reference after `POST /complaints` saves the submission. It is not a bank support channel; visitors should not include account numbers or other personal information. The deployed complaint box requires `DATABASE_URL` pointing to PostgreSQL. Render's free PostgreSQL database expires after 30 days, so long-term use requires a persistent database plan or migration before expiry.
+
 Faculty evidence dashboard: https://credit-default-risk-api-vivek.onrender.com/research
 
 API docs: https://credit-default-risk-api-vivek.onrender.com/docs

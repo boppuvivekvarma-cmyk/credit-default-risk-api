@@ -7,12 +7,14 @@ import sqlite3
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
+from uuid import uuid4
+from typing import Literal
 import joblib
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from train_model import RAW, SIX_RAW, optimize_threshold, evaluate
 
 MODEL_PATH = Path(__file__).resolve().parent / 'model.pkl'
@@ -27,6 +29,7 @@ if not SIX_MODEL_PATH.is_file():
     raise RuntimeError('model_6month.pkl is missing; run python train_model.py --six-month')
 SIX_ARTIFACT = joblib.load(SIX_MODEL_PATH)
 PREDICT_CALLS = defaultdict(deque)
+COMPLAINT_CALLS = defaultdict(deque)
 FRONTEND = Path(__file__).resolve().parent / 'frontend'
 app.mount('/static', StaticFiles(directory=FRONTEND), name='static')
 DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
@@ -46,6 +49,10 @@ def prepare_database():
         connection.execute('''CREATE TABLE IF NOT EXISTS assessment_summary (
             id TEXT PRIMARY KEY, created_at TEXT NOT NULL, model_name TEXT NOT NULL,
             probability REAL NOT NULL, threshold REAL NOT NULL, review_flag INTEGER NOT NULL
+        )''')
+        connection.execute('''CREATE TABLE IF NOT EXISTS complaints (
+            id TEXT PRIMARY KEY, created_at TEXT NOT NULL, issue_type TEXT NOT NULL,
+            description TEXT NOT NULL, status TEXT NOT NULL
         )''')
 
 @app.on_event('startup')
@@ -85,6 +92,44 @@ class CostRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     false_positive_cost: float = Field(default=2000, gt=0, le=100000000)
     false_negative_cost: float = Field(default=20000, gt=0, le=100000000)
+
+class ComplaintRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    issue_type: Literal['incorrect_record', 'result_unclear', 'entry_problem',
+                        'summary_problem', 'site_problem', 'other']
+    description: str = Field(min_length=15, max_length=1000)
+
+    @field_validator('description', mode='before')
+    @classmethod
+    def strip_description(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+@app.post('/complaints', status_code=201)
+def submit_complaint(complaint: ComplaintRequest, http_request: Request):
+    if not DATABASE_URL and os.getenv('RENDER'):
+        raise HTTPException(503, detail='Complaint storage is not configured. Please try later.')
+    client = http_request.client.host if http_request.client else 'unknown'
+    calls = COMPLAINT_CALLS[client]
+    now = time.monotonic()
+    while calls and calls[0] < now - 3600:
+        calls.popleft()
+    if len(calls) >= 5:
+        raise HTTPException(429, detail='Too many submissions. Please try again later.')
+    reference = 'CP-' + uuid4().hex[:10].upper()
+    try:
+        prepare_database()
+        with database_connection() as connection:
+            placeholders = ', '.join(['%s' if DATABASE_URL else '?'] * 5)
+            connection.execute(
+                f'''INSERT INTO complaints (id, created_at, issue_type, description, status)
+                    VALUES ({placeholders})''',
+                (reference, datetime.now(timezone.utc).isoformat(),
+                 complaint.issue_type, complaint.description, 'received'))
+    except Exception:
+        raise HTTPException(503, detail='Complaint could not be saved. Please try again.')
+    calls.append(now)
+    return {'reference': reference, 'status': 'received',
+            'note': 'This project demonstration records app feedback; it is not a bank support channel.'}
 
 class SixMonthRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')

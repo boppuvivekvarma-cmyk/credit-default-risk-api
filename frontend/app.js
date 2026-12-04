@@ -5,6 +5,7 @@ if(location.pathname==='/research'){
   document.querySelector('.hero').classList.add('hidden');
   document.querySelector('.notice').classList.add('hidden');
   document.querySelector('#checkRisk').classList.add('hidden');
+  document.querySelector('#complaintBox').classList.add('hidden');
   const research=document.querySelector('#research');
   research.classList.remove('hidden');
   research.open=true;
@@ -343,3 +344,28 @@ if(location.pathname==='/research'){
     document.querySelector('#sixFacultySummary').textContent=`${info.model_name} was selected from five classifiers by lowest validation business cost. Its review threshold is ${(info.threshold*100).toFixed(0)}%. With assumed false-alarm cost 2,000 and missed-default cost 20,000, validation produced ${numberFormat(validation.false_positives)} false alarms and ${numberFormat(validation.false_negatives)} missed defaults, costing ${numberFormat(validation.business_cost)} assumed units. Validation PR-AUC was ${validation.pr_auc.toFixed(3)}; held-out test PR-AUC was ${info.test_metrics.pr_auc.toFixed(3)}. The threshold was frozen before test evaluation.`;
   }).catch(error=>{document.querySelector('#sixFacultySummary').textContent=error.message});
 }
+document.querySelector('#complaintForm').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const form=event.currentTarget;
+  const button=form.querySelector('button[type=submit]');
+  const message=document.querySelector('#complaintMessage');
+  const issue=form.elements.issue_type.value;
+  const description=form.elements.description.value.trim();
+  message.textContent='';message.className='complaint-message';
+  if(!issue||description.length<15){message.textContent='Choose an issue and describe it in at least 15 characters.';message.classList.add('error');return}
+  button.disabled=true;button.textContent='Submitting…';
+  try{
+    // Do not retry a submission: a lost response could otherwise create duplicates.
+    const response=await fetch('/complaints',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({issue_type:issue,description})});
+    if(!response.ok){
+      if(response.status===429)throw new Error('Too many submissions. Please try again later.');
+      if(response.status===503)throw new Error('Complaint storage is unavailable right now. Please try again later.');
+      throw new Error('Check your description and try again.');
+    }
+    const result=await response.json();
+    message.textContent=`Complaint received. Your reference is ${result.reference}. Please keep it for your records.`;
+    message.classList.add('success');form.reset();
+  }catch(error){message.textContent=error.message;message.classList.add('error')}
+  finally{button.disabled=false;button.textContent='Submit complaint'}
+});

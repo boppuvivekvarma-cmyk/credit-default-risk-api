@@ -1,8 +1,10 @@
 import numpy as np
+import sqlite3
 from fastapi.testclient import TestClient
 from sklearn.model_selection import train_test_split
 
 from main import app
+import main
 from train_model import RAW, evaluate, optimize_threshold, threshold_sweep
 
 
@@ -80,3 +82,22 @@ def test_six_month_id_and_entered_details_use_same_model():
     assert client.get('/six-month/by-id/30001').status_code == 422
     assert client.post('/six-month/predict', json={'features': {'LIMIT_BAL': 1000}}).status_code == 422
     assert client.get('/six-month/model-info').json()['split_sizes']['test'] == 6000
+
+
+def test_complaint_submission_is_saved_and_validated(tmp_path, monkeypatch):
+    database = tmp_path / 'complaints.sqlite3'
+    monkeypatch.setattr(main, 'LOCAL_DATABASE', database)
+    monkeypatch.setattr(main, 'DATABASE_URL', '')
+    monkeypatch.delenv('RENDER', raising=False)
+    main.COMPLAINT_CALLS.clear()
+    client = TestClient(app)
+    payload = {'issue_type': 'result_unclear',
+               'description': 'The result wording is difficult to understand.'}
+    response = client.post('/complaints', json=payload)
+    assert response.status_code == 201
+    assert response.json()['reference'].startswith('CP-')
+    with sqlite3.connect(database) as connection:
+        saved = connection.execute('SELECT issue_type, description, status FROM complaints').fetchone()
+    assert saved == (payload['issue_type'], payload['description'], 'received')
+    assert client.post('/complaints', json={'issue_type': 'other', 'description': '   '}).status_code == 422
+    assert client.post('/complaints', json={'issue_type': 'unknown', 'description': payload['description']}).status_code == 422

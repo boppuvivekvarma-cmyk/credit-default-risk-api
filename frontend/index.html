@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f8f6">
   <title>ClearPath | Credit default decisions</title>
-  <link rel="stylesheet" href="/static/styles.css?v=13">
-  <script src="/static/app.js?v=13" defer></script>
+  <link rel="stylesheet" href="/static/styles.css?v=14">
+  <script src="/static/app.js?v=14" defer></script>
 </head>
 <body>
   <header class="site-header"><a class="brand" href="/" aria-label="ClearPath home"><span class="brand-mark">C</span><span>ClearPath</span></a><span class="header-note">Credit risk demonstration</span></header>
@@ -29,6 +29,22 @@
         <div class="six-result-history"><h4>Six-month payment timeline</h4><div class="six-chart-legend"><span><i class="six-legend-bill"></i>Bill</span><span><i class="six-legend-paid"></i>Paid</span></div><div id="sixPaymentChart" class="six-payment-chart" role="img" aria-label="Six-month bills and payments"></div><p class="small-note">Bars show positive amounts. A credit balance appears as zero on the chart; exact INR amounts are below.</p><div id="sixResultHistory" class="six-history"></div><section class="six-observations"><h4>What these six months show</h4><ul id="sixResultObservations"></ul><p class="small-note">These observations describe the amounts shown. Payment dates are unavailable, so they cannot show whether a payment was late.</p></section></div>
         <div class="six-result-footer"><p class="small-note">Displayed INR amounts are approximate: 1 Taiwan dollar ≈ ₹2.81 (2 Dec 2026). <a href="https://www.xe.com/en-us/currencyconverter/convert/?Amount=1&amp;From=TWD&amp;To=INR" target="_blank" rel="noopener noreferrer">Rate reference</a>. This fixed rate is not updated live. The estimate uses older Taiwan records and is not validated for Indian customers. It is not an official credit score or lending decision.</p><button id="printSixSummary" class="button secondary" type="button">Print or save as PDF</button><p class="small-note print-help">Your browser's print dialog lets you save a PDF to share. This page does not save your entries.</p></div>
       </div>
+    </section>
+    <section id="complaintBox" class="complaint-section" aria-label="Complaint box">
+      <details id="complaintDetails"><summary>Complaint box <span aria-hidden="true">+</span></summary>
+        <div class="complaint-content"><h2>Tell us what went wrong</h2><p>Choose the issue that fits best, then describe it below. This sends feedback about this demonstration app; it is not a bank customer-service channel.</p>
+          <form id="complaintForm"><fieldset><legend>What is the issue?</legend>
+            <label><input type="radio" name="issue_type" value="incorrect_record" required> Sample record looks incorrect</label>
+            <label><input type="radio" name="issue_type" value="result_unclear"> I do not understand the result</label>
+            <label><input type="radio" name="issue_type" value="entry_problem"> Trouble entering six-month amounts</label>
+            <label><input type="radio" name="issue_type" value="summary_problem"> Print or PDF summary problem</label>
+            <label><input type="radio" name="issue_type" value="site_problem"> Website is not working</label>
+            <label><input type="radio" name="issue_type" value="other"> Something else</label>
+          </fieldset><label class="complaint-description" for="complaintText">Describe the issue<textarea id="complaintText" name="description" minlength="15" maxlength="1000" rows="5" placeholder="What happened? What did you expect?" required></textarea></label>
+          <p class="small-note">Please do not include your name, phone number, account number, or other personal information.</p>
+          <button class="button primary" type="submit">Submit complaint</button><p id="complaintMessage" class="complaint-message" role="status" aria-live="polite"></p></form>
+        </div>
+      </details>
     </section>
     <details id="research" class="research-details hidden"><summary>View the earlier three-month model and cost analysis</summary>
     <p class="research-note">This is the earlier three-month repayment-status model. It is separate from the six-month bills-and-payments model used by the two options above.</p>
