@@ -55,3 +55,58 @@ The three zones are provisional: below the adjustable low threshold = Approve, b
 10. **What is PSI?** Population Stability Index compares distributions across batches. It is optional and was not implemented in this simple version.
 11. **What does the three-zone policy do?** It routes low scores, middle scores, and high scores to different provisional review actions.
 12. **What are the limitations?** The data are 2005 Taiwan credit cards, not this bank's current loan book. Costs and LGD are assumed; any real use needs validation, monitoring, retraining, and human review.
+
+## Function map for the viva
+
+**`src/data_prep.py`**
+- `check_values`: rejects missing, invalid, and non-finite model fields.
+- `clean_data`: renames the target and latest repayment column, checks values, and normalizes documented category codes.
+- `load_data`: reads the real CSV and prints its row count and default rate.
+- `split_data`: creates the stratified training, validation, and test sets.
+
+**`src/features.py`**
+- `add_features`: creates four payment-history summaries from existing fields.
+
+**`src/train.py`**
+- `candidates`: defines the three fixed classifiers.
+- `make_pipeline`: keeps feature creation and scaling together with a classifier.
+- `metric_row`: measures one model at the standard 0.50 threshold.
+- `compare_models`: fits candidates on training data and scores validation data.
+- `choose_model`: selects the highest validation ROC-AUC, allowing a 0.01 tolerance for simpler Logistic Regression.
+- `save_roc_plot`: draws all three validation ROC curves.
+- `save_cost_plots`: saves threshold-error, threshold-cost, and sensitivity plots.
+- `test_summary`: measures the fixed model and threshold on the held-out test set.
+- `save_validation_reports`: writes comparison, threshold, and sensitivity tables.
+- `save_selected_model`: saves the single predictive model and the separate explanation model in one bundle.
+- `main`: runs training in the correct order and prints the results.
+
+**`src/cost.py`**
+- `counts`: counts TP, FP, TN, and FN at a threshold.
+- `total_cost`: calculates FP × assumed FP cost + FN × assumed FN cost.
+- `threshold_table`: evaluates every validation threshold from 0.01 to 0.99.
+- `best_threshold`: finds the cheapest validation threshold.
+- `expected_loss`: calculates the simplified PD × LGD × credit-limit estimate.
+- `zone`: gives a provisional approve, manual-review, or reject label.
+- `sensitivity_table`: repeats threshold selection at five cost ratios.
+
+**`src/reasons.py`**
+- `feature_label`: turns a numeric feature into readable text.
+- `explain_customer`: finds the largest positive contributions in the separate Logistic Regression model.
+
+**`app.py`**
+- `score`: gets probabilities from the saved Random Forest pipeline.
+- `show_overview`: displays dataset, comparison, threshold, and workload summaries.
+- `show_test_results`: displays the held-out results without a technical JSON block.
+- `customer_inputs`: collects the 19 permitted raw fields.
+- `show_single`: validates a submitted single-customer form.
+- `show_customer_result`: displays probability, provisional zone, assumed costs, expected loss, and reasons.
+- `show_batch`: reads and validates an uploaded CSV.
+- `display_batch_results`: scores, summarizes, and offers the batch download.
+- `show_simulator`: recalculates validation costs when assumptions change.
+- `show_cost_chart`: marks the current and cheapest thresholds on a plot.
+
+`src/settings.py` contains constants only. The two small test files check the arithmetic and data rules; they do not train the model.
+
+## Deployment
+
+The public educational demonstration is at https://credit-default-risk-api-vivek.onrender.com/. `Dockerfile`, `.dockerignore`, and `render.yaml` are deployment support files; they contain no model or feature logic. The public app has no bank authentication, so use only anonymized demonstration data there.
