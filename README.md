@@ -14,6 +14,10 @@ The public deployment currently has no reviewer key by the project owner's choic
 
 Faculty evidence dashboard: https://credit-default-risk-api-vivek.onrender.com/research
 
+Bank employee workflow preview: https://credit-default-risk-api-vivek.onrender.com/employee-demo
+
+The separate employee preview shows a paged queue of historical sample IDs, a selected record's six-month bills and payments, the saved model review flag, and measured validation cost evidence. `GET /employee-demo/cases` scores a page of real dataset rows; the preview does not use invented risk values. It is read-only and does not replace the customer page yet. It is an academic decision-support demonstration, not an authenticated bank staff system or a tool for real lending decisions.
+
 API docs: https://credit-default-risk-api-vivek.onrender.com/docs
 
 Source: https://github.com/boppuvivekvarma-cmyk/credit-default-risk-api

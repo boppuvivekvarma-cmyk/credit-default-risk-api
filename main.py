@@ -12,7 +12,7 @@ from uuid import uuid4
 from typing import Literal
 import joblib
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Request, Header
+from fastapi import FastAPI, HTTPException, Request, Header, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -83,6 +83,10 @@ def home():
 def faculty_research():
     """Separate faculty evidence view; the customer landing page stays simple."""
     return FileResponse(FRONTEND / 'index.html')
+
+@app.get('/employee-demo', include_in_schema=False)
+def employee_demo():
+    return FileResponse(FRONTEND / 'employee-demo.html')
 
 @app.get('/research/pr-curves/{view}', include_in_schema=False)
 def precision_recall_figure(view: str):
@@ -218,6 +222,29 @@ def historical_features(dataset_id: int):
     if row is None:
         raise HTTPException(404, detail='Dataset ID not found')
     return json.loads(row[0])
+
+
+@app.get('/employee-demo/cases')
+def employee_demo_cases(offset: int = Query(default=0, ge=0, le=29999),
+                        limit: int = Query(default=12, ge=1, le=30)):
+    """A page of real historical examples for the read-only employee preview."""
+    if not SIX_DATABASE.is_file():
+        raise HTTPException(503, detail='Historical record database is unavailable')
+    with sqlite3.connect(f'file:{SIX_DATABASE.as_posix()}?mode=ro', uri=True) as connection:
+        rows = connection.execute('''SELECT dataset_id, features_json FROM historical_records
+            ORDER BY dataset_id LIMIT ? OFFSET ?''', (limit, offset)).fetchall()
+    if not rows:
+        return {'source': 'historical_uci_records', 'offset': offset, 'cases': []}
+    feature_rows = [json.loads(row[1]) for row in rows]
+    probabilities = SIX_ARTIFACT['pipeline'].predict_proba(
+        pd.DataFrame([{column: features[column] for column in SIX_RAW}
+                      for features in feature_rows]))[:, 1]
+    threshold = float(SIX_ARTIFACT['threshold'])
+    return {'source': 'historical_uci_records', 'offset': offset,
+            'decision_threshold': threshold,
+            'cases': [{'dataset_id': row[0], 'estimated_default_probability': float(probability),
+                       'flagged_for_review': bool(probability >= threshold)}
+                      for row, probability in zip(rows, probabilities)]}
 
 
 class CorrectionRequest(BaseModel):

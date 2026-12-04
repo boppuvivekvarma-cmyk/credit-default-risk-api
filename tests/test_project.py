@@ -134,3 +134,16 @@ def test_correction_requires_review_before_sample_changes(tmp_path, monkeypatch)
     assert client.get(f'/correction-requests/{reference}').json()['status'] == 'approved'
     assert client.post(f'/review/correction-requests/{reference}', headers=headers,
                        json={'decision': 'approved', 'note': 'Already reviewed this request.'}).status_code == 409
+
+
+def test_employee_preview_uses_real_sample_predictions():
+    client = TestClient(app)
+    assert client.get('/employee-demo').status_code == 200
+    queue = client.get('/employee-demo/cases?offset=0&limit=3')
+    assert queue.status_code == 200
+    cases = queue.json()['cases']
+    assert [case['dataset_id'] for case in cases] == [1, 2, 3]
+    first = client.get('/six-month/by-id/1').json()
+    assert cases[0]['estimated_default_probability'] == first['estimated_default_probability']
+    assert cases[0]['flagged_for_review'] == (first['decision'] == 'flag_for_review')
+    assert client.get('/employee-demo/cases?limit=100').status_code == 422
