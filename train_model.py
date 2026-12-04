@@ -387,12 +387,43 @@ def train_six_month(data_path, output_path, fp_cost, fn_cost):
         connection.executemany('INSERT INTO historical_records VALUES (?, ?)',
             ((int(workbook.loc[index, 'ID']), json.dumps({key: float(row[key]) for key in SIX_RAW}))
              for index, row in X.iterrows()))
+    build_employee_index(db_path, artifact)
     print('Six-month selected:', selected['name'], 'threshold:', selected['threshold'])
     print('Six-month validation:', json.dumps(selected['metrics']))
     print('Six-month untouched test:', json.dumps(test_metrics))
     print('Six-month test calibration:', json.dumps(artifact['test_calibration']))
     print('Six-month records:', len(X), 'saved to', db_path)
     print('Six-month artifact:', output_path)
+
+
+def build_employee_index(db_path, artifact):
+    """Score all historical rows once so the demo can sort all 30,000 records."""
+    with sqlite3.connect(db_path) as connection:
+        connection.execute('DROP TABLE IF EXISTS employee_case_index')
+        connection.execute('''CREATE TABLE employee_case_index (
+            dataset_id INTEGER PRIMARY KEY, probability REAL NOT NULL,
+            flagged INTEGER NOT NULL, underpaid_months INTEGER NOT NULL,
+            total_paid_inr REAL NOT NULL
+        )''')
+        cursor = connection.execute('SELECT dataset_id, features_json FROM historical_records ORDER BY dataset_id')
+        while batch := cursor.fetchmany(1000):
+            records = [json.loads(row[1]) for row in batch]
+            frame = pd.DataFrame([{key: record[key] for key in SIX_RAW} for record in records])
+            probabilities = artifact['pipeline'].predict_proba(frame)[:, 1]
+            indexed = []
+            for (dataset_id, _), record, probability in zip(batch, records, probabilities):
+                underpaid = sum(record[f'BILL_AMT{i}'] > 0 and
+                                record[f'PAY_AMT{i}'] < record[f'BILL_AMT{i}']
+                                for i in range(1, 7))
+                total_paid = sum(record[f'PAY_AMT{i}'] for i in range(1, 7)) * 2.81
+                indexed.append((dataset_id, float(probability),
+                                int(probability >= artifact['threshold']),
+                                underpaid, round(total_paid, 2)))
+            connection.executemany('INSERT INTO employee_case_index VALUES (?, ?, ?, ?, ?)', indexed)
+        connection.execute('CREATE INDEX employee_risk_desc ON employee_case_index(probability DESC)')
+        connection.execute('CREATE INDEX employee_risk_asc ON employee_case_index(probability ASC)')
+        connection.execute('CREATE INDEX employee_underpaid ON employee_case_index(underpaid_months DESC)')
+        connection.execute('CREATE INDEX employee_paid ON employee_case_index(total_paid_inr DESC)')
 
 def main():
     p=argparse.ArgumentParser()
@@ -401,7 +432,18 @@ def main():
     p.add_argument('--fp-cost',type=float,default=2000)
     p.add_argument('--fn-cost',type=float,default=20000)
     p.add_argument('--six-month', action='store_true', help='Train the shared six-month ID/manual model')
+    p.add_argument('--build-employee-index', action='store_true',
+                   help='Refresh sorted case index from the saved six-month model; does not retrain')
     args=p.parse_args()
+    if args.build_employee_index:
+        artifact = joblib.load(ROOT / 'model_6month.pkl')
+        db_path = ROOT / 'six_month_records.sqlite3'
+        if not db_path.is_file(): p.error('six_month_records.sqlite3 is missing')
+        build_employee_index(db_path, artifact)
+        with sqlite3.connect(db_path) as connection:
+            print('Indexed historical cases:', connection.execute(
+                'SELECT COUNT(*) FROM employee_case_index').fetchone()[0])
+        return
     if not np.isfinite([args.fp_cost,args.fn_cost]).all() or min(args.fp_cost,args.fn_cost)<=0: p.error('Costs must be finite and positive')
     if args.six_month:
         destination = ROOT / 'model_6month.pkl' if args.output == ROOT / 'model.pkl' else args.output

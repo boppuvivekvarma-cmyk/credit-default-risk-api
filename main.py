@@ -123,7 +123,7 @@ class ComplaintRequest(BaseModel):
     def strip_description(cls, value):
         return value.strip() if isinstance(value, str) else value
 
-@app.post('/complaints', status_code=201)
+@app.post('/complaints', status_code=201, include_in_schema=False)
 def submit_complaint(complaint: ComplaintRequest, http_request: Request):
     if not DATABASE_URL and os.getenv('RENDER'):
         raise HTTPException(503, detail='Complaint storage is not configured. Please try later.')
@@ -226,25 +226,36 @@ def historical_features(dataset_id: int):
 
 @app.get('/employee-demo/cases')
 def employee_demo_cases(offset: int = Query(default=0, ge=0, le=29999),
-                        limit: int = Query(default=12, ge=1, le=30)):
-    """A page of real historical examples for the read-only employee preview."""
+                        limit: int = Query(default=12, ge=1, le=50),
+                        sort: Literal['id', 'review_first', 'risk_high', 'risk_low',
+                                      'underpaid', 'paid_high'] = 'id',
+                        filter: Literal['all', 'flagged', 'unflagged'] = 'all'):
+    """Page and sort all 30,000 scored historical examples, without rerunning training."""
     if not SIX_DATABASE.is_file():
         raise HTTPException(503, detail='Historical record database is unavailable')
+    orders = {'id': 'dataset_id ASC',
+              'review_first': 'flagged DESC, probability DESC, dataset_id ASC',
+              'risk_high': 'probability DESC, dataset_id ASC',
+              'risk_low': 'probability ASC, dataset_id ASC',
+              'underpaid': 'underpaid_months DESC, probability DESC, dataset_id ASC',
+              'paid_high': 'total_paid_inr DESC, dataset_id ASC'}
+    conditions = {'all': '1=1', 'flagged': 'flagged = 1', 'unflagged': 'flagged = 0'}
     with sqlite3.connect(f'file:{SIX_DATABASE.as_posix()}?mode=ro', uri=True) as connection:
-        rows = connection.execute('''SELECT dataset_id, features_json FROM historical_records
-            ORDER BY dataset_id LIMIT ? OFFSET ?''', (limit, offset)).fetchall()
-    if not rows:
-        return {'source': 'historical_uci_records', 'offset': offset, 'cases': []}
-    feature_rows = [json.loads(row[1]) for row in rows]
-    probabilities = SIX_ARTIFACT['pipeline'].predict_proba(
-        pd.DataFrame([{column: features[column] for column in SIX_RAW}
-                      for features in feature_rows]))[:, 1]
-    threshold = float(SIX_ARTIFACT['threshold'])
-    return {'source': 'historical_uci_records', 'offset': offset,
-            'decision_threshold': threshold,
-            'cases': [{'dataset_id': row[0], 'estimated_default_probability': float(probability),
-                       'flagged_for_review': bool(probability >= threshold)}
-                      for row, probability in zip(rows, probabilities)]}
+        if not connection.execute("SELECT 1 FROM sqlite_master WHERE name='employee_case_index'").fetchone():
+            raise HTTPException(503, detail='Case sort index is unavailable; rebuild it from the saved model')
+        condition = conditions[filter]
+        total = connection.execute(
+            f'SELECT COUNT(*) FROM employee_case_index WHERE {condition}').fetchone()[0]
+        rows = connection.execute(
+            f'''SELECT dataset_id, probability, flagged, underpaid_months, total_paid_inr
+                FROM employee_case_index WHERE {condition} ORDER BY {orders[sort]}
+                LIMIT ? OFFSET ?''', (limit, offset)).fetchall()
+    return {'source': 'historical_uci_records', 'total': total, 'offset': offset,
+            'sort': sort, 'filter': filter,
+            'decision_threshold': float(SIX_ARTIFACT['threshold']),
+            'cases': [{'dataset_id': row[0], 'estimated_default_probability': row[1],
+                       'flagged_for_review': bool(row[2]), 'underpaid_months': row[3],
+                       'total_paid_inr': row[4]} for row in rows]}
 
 
 class CorrectionRequest(BaseModel):
@@ -261,7 +272,7 @@ class CorrectionRequest(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
-@app.post('/correction-requests', status_code=201)
+@app.post('/correction-requests', status_code=201, include_in_schema=False)
 def create_correction_request(request: CorrectionRequest, http_request: Request):
     if not DATABASE_URL and os.getenv('RENDER'):
         raise HTTPException(503, detail='Correction storage is unavailable')
@@ -298,7 +309,7 @@ def create_correction_request(request: CorrectionRequest, http_request: Request)
             'note': 'Demo review request only. No real bank receives this request and no record changes until review.'}
 
 
-@app.get('/correction-requests/{reference}')
+@app.get('/correction-requests/{reference}', include_in_schema=False)
 def correction_request_status(reference: str):
     if not reference.startswith('CR-') or len(reference) != 35:
         raise HTTPException(404, detail='Request not found')
@@ -325,7 +336,7 @@ def require_reviewer(key: str | None):
         raise HTTPException(403, detail='Reviewer key is invalid')
 
 
-@app.get('/review/correction-requests')
+@app.get('/review/correction-requests', include_in_schema=False)
 def review_queue(x_review_key: str | None = Header(default=None)):
     require_reviewer(x_review_key)
     with database_connection() as connection:
@@ -348,7 +359,7 @@ class ReviewDecision(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
-@app.post('/review/correction-requests/{reference}')
+@app.post('/review/correction-requests/{reference}', include_in_schema=False)
 def decide_correction_request(reference: str, review: ReviewDecision,
                               x_review_key: str | None = Header(default=None)):
     require_reviewer(x_review_key)

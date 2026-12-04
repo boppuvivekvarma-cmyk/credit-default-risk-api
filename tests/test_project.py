@@ -147,3 +147,15 @@ def test_employee_preview_uses_real_sample_predictions():
     assert cases[0]['estimated_default_probability'] == first['estimated_default_probability']
     assert cases[0]['flagged_for_review'] == (first['decision'] == 'flag_for_review')
     assert client.get('/employee-demo/cases?limit=100').status_code == 422
+    assert queue.json()['total'] == 30000
+    high = client.get('/employee-demo/cases?sort=risk_high&limit=10').json()['cases']
+    assert all(high[i]['estimated_default_probability'] >= high[i+1]['estimated_default_probability']
+               for i in range(len(high)-1))
+    unpaid = client.get('/employee-demo/cases?sort=underpaid&limit=10').json()['cases']
+    assert all(unpaid[i]['underpaid_months'] >= unpaid[i+1]['underpaid_months']
+               for i in range(len(unpaid)-1))
+    flagged = client.get('/employee-demo/cases?filter=flagged&limit=2').json()
+    unflagged = client.get('/employee-demo/cases?filter=unflagged&limit=2').json()
+    assert flagged['total'] + unflagged['total'] == 30000
+    assert all(case['flagged_for_review'] for case in flagged['cases'])
+    assert all(not case['flagged_for_review'] for case in unflagged['cases'])

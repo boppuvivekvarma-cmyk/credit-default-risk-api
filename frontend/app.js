@@ -5,7 +5,6 @@ if(location.pathname==='/research'){
   document.querySelector('.hero').classList.add('hidden');
   document.querySelector('.notice').classList.add('hidden');
   document.querySelector('#checkRisk').classList.add('hidden');
-  document.querySelector('#complaintBox').classList.add('hidden');
   const research=document.querySelector('#research');
   research.classList.remove('hidden');
   research.open=true;
@@ -248,18 +247,21 @@ publicCostForm.addEventListener('submit',async event=>{
 document.querySelector('#resetCosts').addEventListener('click',()=>{publicCostForm.elements.false_positive_cost.value=2000;publicCostForm.elements.false_negative_cost.value=20000;publicCostForm.requestSubmit()});
 
 const datasetPanel=document.querySelector('#datasetPanel'),manualPanel=document.querySelector('#manualPanel');
-const datasetTab=document.querySelector('#chooseDataset'),manualTab=document.querySelector('#chooseManual');
+const datasetTab=document.querySelector('#chooseDataset'),manualTab=document.querySelector('#chooseManual'),employeeTab=document.querySelector('#chooseEmployee');
 let currentSixResult=null;
-function chooseSixOption(manual){
-  datasetTab.setAttribute('aria-selected',String(!manual));
-  manualTab.setAttribute('aria-selected',String(manual));
-  datasetPanel.classList.toggle('hidden',manual);
-  manualPanel.classList.toggle('hidden',!manual);
+function chooseSixOption(option){
+  datasetTab.setAttribute('aria-selected',String(option==='dataset'));
+  manualTab.setAttribute('aria-selected',String(option==='manual'));
+  employeeTab.setAttribute('aria-selected',String(option==='employee'));
+  datasetPanel.classList.toggle('hidden',option!=='dataset');
+  manualPanel.classList.toggle('hidden',option!=='manual');
+  document.querySelector('#employeePanel').classList.toggle('hidden',option!=='employee');
   document.querySelector('#sixMonthError').classList.add('hidden');
   document.querySelector('#sixMonthResult').classList.add('hidden');
 }
-datasetTab.addEventListener('click',()=>chooseSixOption(false));
-manualTab.addEventListener('click',()=>chooseSixOption(true));
+datasetTab.addEventListener('click',()=>chooseSixOption('dataset'));
+manualTab.addEventListener('click',()=>chooseSixOption('manual'));
+employeeTab.addEventListener('click',()=>chooseSixOption('employee'));
 const sixMonthFields=document.querySelector('#sixMonthFields');
 for(let month=1;month<=6;month++){
   const datasetMonth=7-month;
@@ -310,7 +312,7 @@ function showSixResult(result,features,title,source,sampleId=null){
   document.querySelector('#sixMonthError').classList.add('hidden');
   document.querySelector('#monthEditForm').classList.add('hidden');
   const editNote=document.querySelector('#sixEditNote');
-  editNote.textContent=source==='manual'?'You can edit a month here. These entries are not saved.':!result.review_enabled?'Demo review is currently disabled. Correction requests can be recorded, but they will remain pending until a reviewer is enabled.':result.approved_correction_months?.length?`Months ${result.approved_correction_months.join(', ')} include approved demo corrections. The original historical file remains unchanged.`:'For a sample record, Update sends a correction request for demo review. The amount stays unchanged until approval.';
+  editNote.textContent=source==='manual'?'You can edit a month here. These entries are not saved.':source==='sample_preview'?'Edited preview only. The source dataset and other visitors’ views have not changed.':'Update recalculates a preview in this browser. The source dataset is not changed.';
   editNote.classList.toggle('hidden',!editNote.textContent);
   document.querySelector('#sixResultTitle').textContent=title;
   const percentage=result.estimated_default_probability*100;
@@ -322,12 +324,12 @@ function showSixResult(result,features,title,source,sampleId=null){
   document.querySelector('#sixResultDecision').textContent='Use this as a general indication, not a decision about a person.';
   document.querySelector('#sixResultThreshold').textContent='A percentage is an estimate, not a guarantee of what will happen next month.';
   const history=document.querySelector('#sixResultHistory');history.replaceChildren();
-  const headers=document.createElement('div');headers.className='six-history-row six-history-head';for(const text of ['Month','Bill (INR)','Paid (INR)','Actions']){const span=document.createElement('span');span.textContent=text;headers.append(span)}history.append(headers);
+  const headers=document.createElement('div');headers.className='six-history-row six-history-head';for(const text of ['Month','Bill (INR)','Paid (INR)','Action']){const span=document.createElement('span');span.textContent=text;headers.append(span)}history.append(headers);
   for(let month=1;month<=6;month++){
     const datasetMonth=7-month;const row=document.createElement('div');row.className='six-history-row';
     for(const value of [`Month ${month}`,inr(features[`BILL_AMT${datasetMonth}`]),inr(features[`PAY_AMT${datasetMonth}`])]){const span=document.createElement('span');span.textContent=value;row.append(span)}
     const actions=document.createElement('div');actions.className='month-actions';
-    for(const action of ['Update','Report']){const button=document.createElement('button');button.type='button';button.textContent=action==='Update'&&source==='manual'?'Edit':action;button.setAttribute('aria-label',`${action} Month ${month}`);button.addEventListener('click',()=>action==='Update'?openMonthEdit(month):reportMonth(month));actions.append(button)}
+    const button=document.createElement('button');button.type='button';button.textContent=source==='manual'?'Edit':'Update';button.setAttribute('aria-label',`Update Month ${month}`);button.addEventListener('click',()=>openMonthEdit(month));actions.append(button);
     row.append(actions);history.append(row);
   }
   showSixTimeline(features);
@@ -351,12 +353,8 @@ function openMonthEdit(month){
   if(!currentSixResult)return;
   const form=document.querySelector('#monthEditForm'),key=7-month;
   form.dataset.month=String(month);
-  const isSample=currentSixResult.source!=='manual';
-  document.querySelector('#monthEditTitle').textContent=isSample?`Request a correction for Month ${month}`:`Edit Month ${month}`;
-  document.querySelector('#monthEditHelp').textContent=isSample?(currentSixResult.reviewEnabled?'Enter the amounts you believe are correct. A demo reviewer must check the request before this sample view changes. This is not sent to a real bank.':'You can record a correction request, but demo review is currently disabled, so it will stay pending. This is not sent to a real bank.'):'Change these entries to recalculate your estimate. The amounts are not saved.';
-  document.querySelector('#correctionReasonLabel').classList.toggle('hidden',!isSample);
-  form.elements.reason.required=isSample;
-  form.querySelector('button[type=submit]').textContent=isSample?'Send correction request':'Update estimate';
+  document.querySelector('#monthEditTitle').textContent=`Update Month ${month}`;
+  document.querySelector('#monthEditHelp').textContent='Change these amounts to recalculate this preview. The historical dataset and other visitors’ views are not changed.';
   form.elements.bill.value=(currentSixResult.features[`BILL_AMT${key}`]*INR_PER_TWD).toFixed(2);
   form.elements.paid.value=(currentSixResult.features[`PAY_AMT${key}`]*INR_PER_TWD).toFixed(2);
   document.querySelector('#monthEditError').classList.add('hidden');
@@ -371,45 +369,22 @@ document.querySelector('#monthEditForm').addEventListener('submit',async event=>
   features[`BILL_AMT${key}`]=Number(form.elements.bill.value)/INR_PER_TWD;
   features[`PAY_AMT${key}`]=Number(form.elements.paid.value)/INR_PER_TWD;
   const button=form.querySelector('button[type=submit]'),error=document.querySelector('#monthEditError');
-  const isSample=currentSixResult.source!=='manual',sampleId=currentSixResult.sampleId;
-  button.disabled=true;button.textContent=isSample?'Sending…':'Updating…';error.classList.add('hidden');
+  button.disabled=true;button.textContent='Updating…';error.classList.add('hidden');
   try{
-    if(isSample){
-      const response=await fetch('/correction-requests',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({dataset_id:sampleId,month,proposed_bill_inr:Number(form.elements.bill.value),proposed_paid_inr:Number(form.elements.paid.value),reason:form.elements.reason.value.trim()})});
-      if(!response.ok){const detail=(await response.json()).detail;throw new Error(response.status===429?'Too many requests. Please try later.':typeof detail==='string'?detail:'Could not save the request. Check the amounts and reason.')}
-      const saved=await response.json();
-      document.querySelector('#correctionMessage').textContent=`Request ${saved.reference} was recorded and the displayed amount has not changed. ${currentSixResult.reviewEnabled?'It is pending demo review.':'Demo review is currently disabled, so it will remain pending.'} Save this reference to check its status below.`;
-      document.querySelector('#correctionStatusForm').elements.reference.value=saved.reference;
-      form.classList.add('hidden');
-    }else{
-      const response=await apiFetch('/six-month/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});
-      if(!response.ok)throw new Error('Check the two amounts and try again.');
-      const result=await response.json();
+    const response=await apiFetch('/six-month/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});
+    if(!response.ok)throw new Error('Check the two amounts and try again.');
+    const result=await response.json();
+    const sampleId=currentSixResult.sampleId;
+    if(currentSixResult.source==='manual'){
       document.querySelector(`#sixMonthForm [name="BILL_AMT${key}"]`).value=form.elements.bill.value;
       document.querySelector(`#sixMonthForm [name="PAY_AMT${key}"]`).value=form.elements.paid.value;
       showSixResult(result,features,'Entered six-month details','manual');
+    }else{
+      showSixResult(result,features,`Edited preview of sample record ${sampleId}`,'sample_preview',sampleId);
     }
   }catch(cause){error.textContent=cause.message;error.classList.remove('hidden')}
-  finally{button.disabled=false;button.textContent=isSample?'Send correction request':'Update estimate'}
+  finally{button.disabled=false;button.textContent='Update preview'}
 });
-document.querySelector('#correctionStatusForm').addEventListener('submit',async event=>{
-  event.preventDefault();const reference=event.currentTarget.elements.reference.value.trim().toUpperCase();
-  const message=document.querySelector('#correctionStatusMessage');
-  try{const response=await fetch(`/correction-requests/${encodeURIComponent(reference)}`);if(!response.ok)throw new Error('Request not found or status unavailable.');const result=await response.json();message.textContent=`${reference}: ${result.status.replace('_',' ')}.${result.reviewer_note?` Reviewer note: ${result.reviewer_note}`:''} ${result.status==='approved'?'Reload the sample ID to see the approved demo correction.':''}`}
-  catch(cause){message.textContent=cause.message}
-});
-function reportMonth(month){
-  if(!currentSixResult)return;
-  const sampleId=currentSixResult.sampleId;
-  document.querySelector('#complaintDetails').open=true;
-  const form=document.querySelector('#complaintForm');
-  form.querySelector('[value="incorrect_record"]').checked=true;
-  form.elements.description.value=sampleId?`Sample record ${sampleId}, Month ${month}: The bill or payment amount looks incorrect. `:`Entered details, Month ${month}: I found an issue with the bill or payment amount. `;
-  document.querySelector('#complaintMessage').textContent='';
-  document.querySelector('#complaintBox').scrollIntoView({behavior:'smooth',block:'start'});
-  form.elements.description.focus();
-}
 if(location.pathname==='/research'){
   apiFetch('/six-month/model-info').then(response=>{
     if(!response.ok)throw new Error('Six-month results unavailable');
@@ -419,28 +394,3 @@ if(location.pathname==='/research'){
     document.querySelector('#sixFacultySummary').textContent=`${info.model_name} was selected from five classifiers by lowest validation business cost. Its review threshold is ${(info.threshold*100).toFixed(0)}%. With assumed false-alarm cost 2,000 and missed-default cost 20,000, validation produced ${numberFormat(validation.false_positives)} false alarms and ${numberFormat(validation.false_negatives)} missed defaults, costing ${numberFormat(validation.business_cost)} assumed units. Validation PR-AUC was ${validation.pr_auc.toFixed(3)}; held-out test PR-AUC was ${info.test_metrics.pr_auc.toFixed(3)}. The threshold was frozen before test evaluation.`;
   }).catch(error=>{document.querySelector('#sixFacultySummary').textContent=error.message});
 }
-document.querySelector('#complaintForm').addEventListener('submit',async event=>{
-  event.preventDefault();
-  const form=event.currentTarget;
-  const button=form.querySelector('button[type=submit]');
-  const message=document.querySelector('#complaintMessage');
-  const issue=form.elements.issue_type.value;
-  const description=form.elements.description.value.trim();
-  message.textContent='';message.className='complaint-message';
-  if(!issue||description.length<15){message.textContent='Choose an issue and describe it in at least 15 characters.';message.classList.add('error');return}
-  button.disabled=true;button.textContent='Submitting…';
-  try{
-    // Do not retry a submission: a lost response could otherwise create duplicates.
-    const response=await fetch('/complaints',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({issue_type:issue,description})});
-    if(!response.ok){
-      if(response.status===429)throw new Error('Too many submissions. Please try again later.');
-      if(response.status===503)throw new Error('Complaint storage is unavailable right now. Please try again later.');
-      throw new Error('Check your description and try again.');
-    }
-    const result=await response.json();
-    message.textContent=`Complaint received. Your reference is ${result.reference}. Please keep it for your records.`;
-    message.classList.add('success');form.reset();
-  }catch(error){message.textContent=error.message;message.classList.add('error')}
-  finally{button.disabled=false;button.textContent='Submit complaint'}
-});

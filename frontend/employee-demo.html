@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ClearPath | Review workspace preview</title>
-  <link rel="stylesheet" href="/static/employee-demo.css?v=1">
-  <script src="/static/employee-demo.js?v=1" defer></script>
+  <link rel="stylesheet" href="/static/employee-demo.css?v=2">
+  <script src="/static/employee-demo.js?v=2" defer></script>
 </head>
 <body>
   <div class="preview-banner">EMPLOYEE WORKSPACE PREVIEW <span>Historical sample data only · No real customer accounts or bank connection</span></div>
@@ -14,19 +14,20 @@
     <aside class="queue" aria-labelledby="queue-title">
       <div class="queue-head"><p class="eyebrow">CASE QUEUE</p><h1 id="queue-title">Sample records</h1><p>Browse historical examples. IDs are dataset references, not bank account numbers.</p></div>
       <form id="caseSearch" class="search-form"><label for="caseId">Open a sample ID</label><div><input id="caseId" type="number" min="1" max="30000" step="1" placeholder="1–30,000" required><button type="submit">Open</button></div></form>
+      <div class="queue-controls"><label>Sort records<select id="employeeSort"><option value="review_first">Review flag first</option><option value="risk_high">Highest estimated risk</option><option value="risk_low">Lowest estimated risk</option><option value="underpaid">Most months paid below bill</option><option value="paid_high">Highest total paid</option><option value="id">Dataset ID</option></select></label><label>Show<select id="employeeFilter"><option value="all">All records</option><option value="flagged">Review flagged</option><option value="unflagged">No review flag</option></select></label></div>
       <div class="queue-label"><span id="queueRange">Loading cases…</span><span>EST. RISK</span></div>
       <div id="caseList" class="case-list" aria-live="polite"></div>
       <div class="pager"><button id="prevCases" type="button">← Previous</button><button id="nextCases" type="button">Next →</button></div>
       <p id="queueError" class="error" role="alert"></p>
     </aside>
     <div class="content">
-      <div class="page-heading"><div><p class="eyebrow">CASE REVIEW</p><h2 id="caseTitle">Choose a sample record</h2><p id="caseSubtitle">Select a record on the left to inspect its six-month history and model estimate.</p></div><span class="read-only">READ-ONLY PREVIEW</span></div>
+      <div class="page-heading"><div><p class="eyebrow">CASE REVIEW</p><h2 id="caseTitle">Choose a sample record</h2><p id="caseSubtitle">Select a record on the left to inspect its six-month history and model estimate.</p></div><span class="read-only">SESSION-ONLY DEMO</span></div>
       <p id="caseError" class="error" role="alert"></p>
       <div id="caseContent" class="hidden">
         <section class="overview" aria-label="Model estimate"><div class="estimate"><span class="section-label">ESTIMATED NEXT-MONTH DEFAULT CHANCE</span><strong id="riskPercent">—</strong><p>Model estimate from historical data, not a lending decision.</p></div><div class="decision"><span class="section-label">REVIEW RULE</span><h3 id="reviewDecision">—</h3><p id="reviewExplanation"></p><p class="threshold-line">Saved review threshold <strong id="reviewThreshold">—</strong></p></div></section>
-        <section class="panel"><div class="panel-heading"><div><p class="eyebrow">PAYMENT HISTORY</p><h3>Six months at a glance</h3></div><span class="legend"><i class="bill"></i> Bill <i class="paid"></i> Paid</span></div><p class="panel-intro">Month 1 is the oldest; Month 6 is the most recent. The INR figures are approximate conversions from the dataset's Taiwan dollars.</p><div class="table-wrap"><table><thead><tr><th>Month</th><th>Bill (approx. INR)</th><th>Paid (approx. INR)</th><th>Relative amount</th></tr></thead><tbody id="historyRows"></tbody></table></div></section>
+        <section class="panel"><div class="panel-heading"><div><p class="eyebrow">PAYMENT HISTORY</p><h3>Six months at a glance</h3></div><span class="legend"><i class="bill"></i> Bill <i class="paid"></i> Paid</span></div><p class="panel-intro">Month 1 is the oldest; Month 6 is the most recent. The INR figures are approximate conversions from the dataset's Taiwan dollars.</p><div class="table-wrap"><table><thead><tr><th>Month</th><th>Bill (approx. INR)</th><th>Paid (approx. INR)</th><th>Relative amount</th><th>Action</th></tr></thead><tbody id="historyRows"></tbody></table></div><form id="employeeEditForm" class="employee-edit hidden"><h4 id="employeeEditTitle">Update month</h4><p>Change these amounts for this preview. The source dataset and other visitors' views are not changed.</p><div><label>Bill (₹)<input name="bill" type="number" min="-1000000000" max="1000000000" step="0.01" required></label><label>Paid (₹)<input name="paid" type="number" min="0" max="1000000000" step="0.01" required></label></div><button type="submit">Update preview</button><button id="employeeEditCancel" type="button">Cancel</button><p id="employeeEditError" class="error" role="alert"></p></form><p id="employeeEditNote" class="footnote" role="status"></p></section>
         <div class="lower-grid"><section class="panel"><p class="eyebrow">RECORD OBSERVATIONS</p><h3>What the amounts show</h3><ul id="observations"></ul><p class="footnote">These are descriptions of the record, not explanations of the model's internal reasoning. Payment dates are unavailable.</p></section><section class="panel"><p class="eyebrow">VALIDATION EVIDENCE</p><h3>Why this review rule?</h3><p id="costSummary" class="cost-summary">Loading saved results…</p><dl class="metrics"><div><dt>Missed defaults</dt><dd id="falseNegatives">—</dd></div><div><dt>False alarms</dt><dd id="falsePositives">—</dd></div><div><dt>Default recall</dt><dd id="defaultRecall">—</dd></div></dl><p class="footnote">These counts come from validation data. Assumed costs: 2,000 units per false alarm and 20,000 per missed default. They are hypothetical, not bank costs.</p></section></div>
-        <section class="review-note"><div><p class="eyebrow">CORRECTION REQUESTS</p><h3>Review access is disabled</h3><p>Requests from the customer demo can be recorded, but approvals are currently disabled. This preview cannot change historical records or approve requests.</p></div><span class="lock-icon" aria-hidden="true">◎</span></section>
+        <section class="review-note"><div><p class="eyebrow">RECORD UPDATES</p><h3>Changes stay in this preview</h3><p>Update recalculates the selected sample in your browser session. It does not edit the historical dataset or any real bank account.</p></div></section>
       </div>
     </div>
   </main>
