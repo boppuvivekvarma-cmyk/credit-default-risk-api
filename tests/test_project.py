@@ -101,3 +101,36 @@ def test_complaint_submission_is_saved_and_validated(tmp_path, monkeypatch):
     assert saved == (payload['issue_type'], payload['description'], 'received')
     assert client.post('/complaints', json={'issue_type': 'other', 'description': '   '}).status_code == 422
     assert client.post('/complaints', json={'issue_type': 'unknown', 'description': payload['description']}).status_code == 422
+
+
+def test_correction_requires_review_before_sample_changes(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, 'LOCAL_DATABASE', tmp_path / 'corrections.sqlite3')
+    monkeypatch.setattr(main, 'DATABASE_URL', '')
+    monkeypatch.delenv('RENDER', raising=False)
+    monkeypatch.setenv('REVIEW_API_KEY', 'test-reviewer-key')
+    main.CORRECTION_CALLS.clear()
+    client = TestClient(app)
+    before = client.get('/six-month/by-id/78').json()
+    original = before['features']['BILL_AMT6'] * 2.81
+    payload = {'dataset_id': 78, 'month': 1,
+               'proposed_bill_inr': round(original + 100, 2),
+               'proposed_paid_inr': round(before['features']['PAY_AMT6'] * 2.81, 2),
+               'reason': 'The first month bill on this sample looks too low.'}
+    created = client.post('/correction-requests', json=payload)
+    assert created.status_code == 201
+    reference = created.json()['reference']
+    assert client.get(f'/correction-requests/{reference}').json()['status'] == 'pending_review'
+    assert client.get('/six-month/by-id/78').json()['features']['BILL_AMT6'] == before['features']['BILL_AMT6']
+    assert client.get('/review/correction-requests').status_code == 403
+    headers = {'X-Review-Key': 'test-reviewer-key'}
+    queue = client.get('/review/correction-requests', headers=headers).json()['pending_requests']
+    assert any(row['reference'] == reference for row in queue)
+    approved = client.post(f'/review/correction-requests/{reference}', headers=headers,
+                           json={'decision': 'approved', 'note': 'Verified against the demo source document.'})
+    assert approved.status_code == 200
+    after = client.get('/six-month/by-id/78').json()
+    assert 1 in after['approved_correction_months']
+    assert round(after['features']['BILL_AMT6'] * 2.81, 2) == payload['proposed_bill_inr']
+    assert client.get(f'/correction-requests/{reference}').json()['status'] == 'approved'
+    assert client.post(f'/review/correction-requests/{reference}', headers=headers,
+                       json={'decision': 'approved', 'note': 'Already reviewed this request.'}).status_code == 409

@@ -310,7 +310,7 @@ function showSixResult(result,features,title,source,sampleId=null){
   document.querySelector('#sixMonthError').classList.add('hidden');
   document.querySelector('#monthEditForm').classList.add('hidden');
   const editNote=document.querySelector('#sixEditNote');
-  editNote.textContent=source==='sample_preview'?'Edited preview only. The original sample record has not been changed.':source==='manual'?'You can update a month here. These entries are not saved.':'';
+  editNote.textContent=source==='manual'?'You can edit a month here. These entries are not saved.':result.approved_correction_months?.length?`Months ${result.approved_correction_months.join(', ')} include approved demo corrections. The original historical file remains unchanged.`:'For a sample record, Update sends a correction request for demo review. The amount stays unchanged until approval.';
   editNote.classList.toggle('hidden',!editNote.textContent);
   document.querySelector('#sixResultTitle').textContent=title;
   const percentage=result.estimated_default_probability*100;
@@ -327,7 +327,7 @@ function showSixResult(result,features,title,source,sampleId=null){
     const datasetMonth=7-month;const row=document.createElement('div');row.className='six-history-row';
     for(const value of [`Month ${month}`,inr(features[`BILL_AMT${datasetMonth}`]),inr(features[`PAY_AMT${datasetMonth}`])]){const span=document.createElement('span');span.textContent=value;row.append(span)}
     const actions=document.createElement('div');actions.className='month-actions';
-    for(const action of ['Update','Report']){const button=document.createElement('button');button.type='button';button.textContent=action;button.setAttribute('aria-label',`${action} Month ${month}`);button.addEventListener('click',()=>action==='Update'?openMonthEdit(month):reportMonth(month));actions.append(button)}
+    for(const action of ['Update','Report']){const button=document.createElement('button');button.type='button';button.textContent=action==='Update'&&source==='manual'?'Edit':action;button.setAttribute('aria-label',`${action} Month ${month}`);button.addEventListener('click',()=>action==='Update'?openMonthEdit(month):reportMonth(month));actions.append(button)}
     row.append(actions);history.append(row);
   }
   showSixTimeline(features);
@@ -351,8 +351,12 @@ function openMonthEdit(month){
   if(!currentSixResult)return;
   const form=document.querySelector('#monthEditForm'),key=7-month;
   form.dataset.month=String(month);
-  document.querySelector('#monthEditTitle').textContent=`Update Month ${month}`;
-  document.querySelector('#monthEditHelp').textContent=currentSixResult.source==='manual'?'Change these entries to recalculate your estimate. The amounts are not saved.':'This recalculates a preview. It does not change the original sample record.';
+  const isSample=currentSixResult.source!=='manual';
+  document.querySelector('#monthEditTitle').textContent=isSample?`Request a correction for Month ${month}`:`Edit Month ${month}`;
+  document.querySelector('#monthEditHelp').textContent=isSample?'Enter the amounts you believe are correct. A demo reviewer must check the request before this sample view changes. This is not sent to a real bank.':'Change these entries to recalculate your estimate. The amounts are not saved.';
+  document.querySelector('#correctionReasonLabel').classList.toggle('hidden',!isSample);
+  form.elements.reason.required=isSample;
+  form.querySelector('button[type=submit]').textContent=isSample?'Send correction request':'Update estimate';
   form.elements.bill.value=(currentSixResult.features[`BILL_AMT${key}`]*INR_PER_TWD).toFixed(2);
   form.elements.paid.value=(currentSixResult.features[`PAY_AMT${key}`]*INR_PER_TWD).toFixed(2);
   document.querySelector('#monthEditError').classList.add('hidden');
@@ -367,19 +371,33 @@ document.querySelector('#monthEditForm').addEventListener('submit',async event=>
   features[`BILL_AMT${key}`]=Number(form.elements.bill.value)/INR_PER_TWD;
   features[`PAY_AMT${key}`]=Number(form.elements.paid.value)/INR_PER_TWD;
   const button=form.querySelector('button[type=submit]'),error=document.querySelector('#monthEditError');
-  button.disabled=true;button.textContent='Updating…';error.classList.add('hidden');
+  const isSample=currentSixResult.source!=='manual',sampleId=currentSixResult.sampleId;
+  button.disabled=true;button.textContent=isSample?'Sending…':'Updating…';error.classList.add('hidden');
   try{
-    const response=await apiFetch('/six-month/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});
-    if(!response.ok)throw new Error('Check the two amounts and try again.');
-    const result=await response.json();
-    if(currentSixResult.source==='manual'){
+    if(isSample){
+      const response=await fetch('/correction-requests',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({dataset_id:sampleId,month,proposed_bill_inr:Number(form.elements.bill.value),proposed_paid_inr:Number(form.elements.paid.value),reason:form.elements.reason.value.trim()})});
+      if(!response.ok){const detail=(await response.json()).detail;throw new Error(response.status===429?'Too many requests. Please try later.':typeof detail==='string'?detail:'Could not save the request. Check the amounts and reason.')}
+      const saved=await response.json();
+      document.querySelector('#correctionMessage').textContent=`Request ${saved.reference} is pending demo review. The displayed amount has not changed. Save this reference to check its status below.`;
+      document.querySelector('#correctionStatusForm').elements.reference.value=saved.reference;
+      form.classList.add('hidden');
+    }else{
+      const response=await apiFetch('/six-month/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});
+      if(!response.ok)throw new Error('Check the two amounts and try again.');
+      const result=await response.json();
       document.querySelector(`#sixMonthForm [name="BILL_AMT${key}"]`).value=form.elements.bill.value;
       document.querySelector(`#sixMonthForm [name="PAY_AMT${key}"]`).value=form.elements.paid.value;
+      showSixResult(result,features,'Entered six-month details','manual');
     }
-    const isSample=currentSixResult.source!=='manual',sampleId=currentSixResult.sampleId;
-    showSixResult(result,features,isSample?`Edited preview of sample record ${sampleId}`:'Entered six-month details',isSample?'sample_preview':'manual',sampleId);
   }catch(cause){error.textContent=cause.message;error.classList.remove('hidden')}
-  finally{button.disabled=false;button.textContent='Update estimate'}
+  finally{button.disabled=false;button.textContent=isSample?'Send correction request':'Update estimate'}
+});
+document.querySelector('#correctionStatusForm').addEventListener('submit',async event=>{
+  event.preventDefault();const reference=event.currentTarget.elements.reference.value.trim().toUpperCase();
+  const message=document.querySelector('#correctionStatusMessage');
+  try{const response=await fetch(`/correction-requests/${encodeURIComponent(reference)}`);if(!response.ok)throw new Error('Request not found or status unavailable.');const result=await response.json();message.textContent=`${reference}: ${result.status.replace('_',' ')}.${result.reviewer_note?` Reviewer note: ${result.reviewer_note}`:''} ${result.status==='approved'?'Reload the sample ID to see the approved demo correction.':''}`}
+  catch(cause){message.textContent=cause.message}
 });
 function reportMonth(month){
   if(!currentSixResult)return;

@@ -4,6 +4,7 @@ import math
 import json
 import os
 import sqlite3
+import secrets
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
@@ -11,7 +12,7 @@ from uuid import uuid4
 from typing import Literal
 import joblib
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Header
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -30,6 +31,7 @@ if not SIX_MODEL_PATH.is_file():
 SIX_ARTIFACT = joblib.load(SIX_MODEL_PATH)
 PREDICT_CALLS = defaultdict(deque)
 COMPLAINT_CALLS = defaultdict(deque)
+CORRECTION_CALLS = defaultdict(deque)
 FRONTEND = Path(__file__).resolve().parent / 'frontend'
 app.mount('/static', StaticFiles(directory=FRONTEND), name='static')
 DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
@@ -53,6 +55,19 @@ def prepare_database():
         connection.execute('''CREATE TABLE IF NOT EXISTS complaints (
             id TEXT PRIMARY KEY, created_at TEXT NOT NULL, issue_type TEXT NOT NULL,
             description TEXT NOT NULL, status TEXT NOT NULL
+        )''')
+        connection.execute('''CREATE TABLE IF NOT EXISTS correction_requests (
+            id TEXT PRIMARY KEY, created_at TEXT NOT NULL, dataset_id INTEGER NOT NULL,
+            month INTEGER NOT NULL, original_bill_inr REAL NOT NULL, original_paid_inr REAL NOT NULL,
+            proposed_bill_inr REAL NOT NULL, proposed_paid_inr REAL NOT NULL,
+            reason TEXT NOT NULL, status TEXT NOT NULL, reviewer_note TEXT,
+            reviewed_at TEXT
+        )''')
+        connection.execute('''CREATE TABLE IF NOT EXISTS approved_corrections (
+            dataset_id INTEGER NOT NULL, month INTEGER NOT NULL,
+            bill_inr REAL NOT NULL, paid_inr REAL NOT NULL,
+            request_id TEXT NOT NULL, approved_at TEXT NOT NULL,
+            PRIMARY KEY (dataset_id, month)
         )''')
 
 @app.on_event('startup')
@@ -169,6 +184,29 @@ def six_month_predict(request: SixMonthRequest):
 
 @app.get('/six-month/by-id/{dataset_id}')
 def six_month_by_id(dataset_id: int):
+    features = historical_features(dataset_id)
+    approved = []
+    if DATABASE_URL or not os.getenv('RENDER'):
+        try:
+            prepare_database()
+            with database_connection() as connection:
+                marker = '%s' if DATABASE_URL else '?'
+                rows = connection.execute(
+                    f'SELECT month, bill_inr, paid_inr FROM approved_corrections WHERE dataset_id = {marker}',
+                    (dataset_id,)).fetchall()
+            for month, bill_inr, paid_inr in rows:
+                key = 7 - month
+                features[f'BILL_AMT{key}'] = bill_inr / 2.81
+                features[f'PAY_AMT{key}'] = paid_inr / 2.81
+                approved.append(month)
+        except Exception:
+            raise HTTPException(503, detail='Approved correction data is unavailable')
+    return {'source': 'historical_uci_record', 'dataset_id': dataset_id,
+            'approved_correction_months': sorted(approved),
+            'features': features, **six_month_score(features)}
+
+
+def historical_features(dataset_id: int):
     if dataset_id < 1 or dataset_id > 30000:
         raise HTTPException(422, detail='Dataset ID must be between 1 and 30000')
     if not SIX_DATABASE.is_file():
@@ -178,9 +216,138 @@ def six_month_by_id(dataset_id: int):
                                  (dataset_id,)).fetchone()
     if row is None:
         raise HTTPException(404, detail='Dataset ID not found')
-    features = json.loads(row[0])
-    return {'source': 'historical_uci_record', 'dataset_id': dataset_id,
-            'features': features, **six_month_score(features)}
+    return json.loads(row[0])
+
+
+class CorrectionRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    dataset_id: int = Field(ge=1, le=30000)
+    month: int = Field(ge=1, le=6)
+    proposed_bill_inr: float = Field(ge=-1000000000, le=1000000000, allow_inf_nan=False)
+    proposed_paid_inr: float = Field(ge=0, le=1000000000, allow_inf_nan=False)
+    reason: str = Field(min_length=20, max_length=500)
+
+    @field_validator('reason', mode='before')
+    @classmethod
+    def strip_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+@app.post('/correction-requests', status_code=201)
+def create_correction_request(request: CorrectionRequest, http_request: Request):
+    if not DATABASE_URL and os.getenv('RENDER'):
+        raise HTTPException(503, detail='Correction storage is unavailable')
+    client = http_request.client.host if http_request.client else 'unknown'
+    calls = CORRECTION_CALLS[client]
+    now = time.monotonic()
+    while calls and calls[0] < now - 3600:
+        calls.popleft()
+    if len(calls) >= 5:
+        raise HTTPException(429, detail='Too many requests. Please try later.')
+    current = six_month_by_id(request.dataset_id)['features']
+    key = 7 - request.month
+    original_bill = round(current[f'BILL_AMT{key}'] * 2.81, 2)
+    original_paid = round(current[f'PAY_AMT{key}'] * 2.81, 2)
+    proposed_bill = round(request.proposed_bill_inr, 2)
+    proposed_paid = round(request.proposed_paid_inr, 2)
+    if (proposed_bill, proposed_paid) == (original_bill, original_paid):
+        raise HTTPException(422, detail='Enter at least one changed amount')
+    reference = 'CR-' + uuid4().hex.upper()
+    try:
+        with database_connection() as connection:
+            marks = ', '.join(['%s' if DATABASE_URL else '?'] * 10)
+            connection.execute(
+                f'''INSERT INTO correction_requests
+                (id, created_at, dataset_id, month, original_bill_inr, original_paid_inr,
+                 proposed_bill_inr, proposed_paid_inr, reason, status) VALUES ({marks})''',
+                (reference, datetime.now(timezone.utc).isoformat(), request.dataset_id,
+                 request.month, original_bill, original_paid, proposed_bill, proposed_paid,
+                 request.reason, 'pending_review'))
+    except Exception:
+        raise HTTPException(503, detail='Correction request could not be saved')
+    calls.append(now)
+    return {'reference': reference, 'status': 'pending_review',
+            'note': 'Demo review request only. No real bank receives this request and no record changes until review.'}
+
+
+@app.get('/correction-requests/{reference}')
+def correction_request_status(reference: str):
+    if not reference.startswith('CR-') or len(reference) != 35:
+        raise HTTPException(404, detail='Request not found')
+    if not DATABASE_URL and os.getenv('RENDER'):
+        raise HTTPException(503, detail='Correction storage is unavailable')
+    try:
+        with database_connection() as connection:
+            mark = '%s' if DATABASE_URL else '?'
+            row = connection.execute(
+                f'SELECT status, reviewer_note, reviewed_at FROM correction_requests WHERE id = {mark}',
+                (reference,)).fetchone()
+    except Exception:
+        raise HTTPException(503, detail='Correction status is unavailable')
+    if row is None:
+        raise HTTPException(404, detail='Request not found')
+    return {'reference': reference, 'status': row[0], 'reviewer_note': row[1], 'reviewed_at': row[2]}
+
+
+def require_reviewer(key: str | None):
+    expected = os.getenv('REVIEW_API_KEY', '')
+    if not expected:
+        raise HTTPException(503, detail='Demo reviewer access is not configured')
+    if not key or not secrets.compare_digest(key, expected):
+        raise HTTPException(403, detail='Reviewer key is invalid')
+
+
+@app.get('/review/correction-requests')
+def review_queue(x_review_key: str | None = Header(default=None)):
+    require_reviewer(x_review_key)
+    with database_connection() as connection:
+        rows = connection.execute('''SELECT id, dataset_id, month, original_bill_inr,
+            original_paid_inr, proposed_bill_inr, proposed_paid_inr, reason, created_at
+            FROM correction_requests WHERE status = 'pending_review' ORDER BY created_at''').fetchall()
+    fields = ('reference', 'dataset_id', 'month', 'original_bill_inr', 'original_paid_inr',
+              'proposed_bill_inr', 'proposed_paid_inr', 'reason', 'created_at')
+    return {'pending_requests': [dict(zip(fields, row)) for row in rows]}
+
+
+class ReviewDecision(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    decision: Literal['approved', 'rejected']
+    note: str = Field(min_length=10, max_length=500)
+
+    @field_validator('note', mode='before')
+    @classmethod
+    def strip_note(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+@app.post('/review/correction-requests/{reference}')
+def decide_correction_request(reference: str, review: ReviewDecision,
+                              x_review_key: str | None = Header(default=None)):
+    require_reviewer(x_review_key)
+    now = datetime.now(timezone.utc).isoformat()
+    mark = '%s' if DATABASE_URL else '?'
+    with database_connection() as connection:
+        row = connection.execute(
+            f'''SELECT dataset_id, month, proposed_bill_inr, proposed_paid_inr, status
+                FROM correction_requests WHERE id = {mark}''', (reference,)).fetchone()
+        if row is None:
+            raise HTTPException(404, detail='Request not found')
+        if row[4] != 'pending_review':
+            raise HTTPException(409, detail='Request has already been reviewed')
+        connection.execute(
+            f'''UPDATE correction_requests SET status={mark}, reviewer_note={mark}, reviewed_at={mark}
+                WHERE id={mark}''', (review.decision, review.note, now, reference))
+        if review.decision == 'approved':
+            connection.execute(
+                f'''INSERT INTO approved_corrections
+                    (dataset_id, month, bill_inr, paid_inr, request_id, approved_at)
+                    VALUES ({', '.join([mark] * 6)})
+                    ON CONFLICT(dataset_id, month) DO UPDATE SET
+                    bill_inr=excluded.bill_inr, paid_inr=excluded.paid_inr,
+                    request_id=excluded.request_id, approved_at=excluded.approved_at''',
+                (row[0], row[1], row[2], row[3], reference, now))
+    return {'reference': reference, 'status': review.decision,
+            'note': 'Demo reviewer decision; no real bank was involved.'}
 
 def score(features):
     missing=set(RAW)-set(features)
