@@ -24,7 +24,8 @@ if not MODEL_PATH.is_file() or not SIX_MODEL_PATH.is_file():
     raise RuntimeError('Saved models are missing. Run train_model.py and train_model.py --six-month.')
 ARTIFACT = joblib.load(MODEL_PATH)
 SIX_ARTIFACT = joblib.load(SIX_MODEL_PATH)
-app = FastAPI(title='Credit Default Risk Prediction with Cost-Sensitive Decisions')
+app = FastAPI(title='Credit Default Risk Prediction with Cost-Sensitive Decisions',
+              telemetry={'tracing': False, 'metrics': False, 'logs': False})
 
 
 class PredictionRequest(BaseModel):
