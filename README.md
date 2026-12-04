@@ -6,6 +6,8 @@ Live app: https://credit-default-risk-api-vivek.onrender.com/
 
 The customer page includes a complaint box for feedback about this educational app. Visitors select an issue, describe it, and receive a reference after `POST /complaints` saves the submission. It is not a bank support channel; visitors should not include account numbers or other personal information. The deployed complaint box requires `DATABASE_URL` pointing to PostgreSQL. Render's free PostgreSQL database expires after 30 days, so long-term use requires a persistent database plan or migration before expiry.
 
+Each six-month timeline row has **Update** and **Report**. Update changes the two displayed amounts and recalculates the estimate; for a sample ID this is an edited preview and never overwrites the source dataset. Manual entries are updated in the visible form but are not saved. Report opens the complaint box with that month identified, allowing the visitor to explain the issue before submitting it. Reports do not automatically change dataset records.
+
 Faculty evidence dashboard: https://credit-default-risk-api-vivek.onrender.com/research
 
 API docs: https://credit-default-risk-api-vivek.onrender.com/docs

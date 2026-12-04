@@ -249,6 +249,7 @@ document.querySelector('#resetCosts').addEventListener('click',()=>{publicCostFo
 
 const datasetPanel=document.querySelector('#datasetPanel'),manualPanel=document.querySelector('#manualPanel');
 const datasetTab=document.querySelector('#chooseDataset'),manualTab=document.querySelector('#chooseManual');
+let currentSixResult=null;
 function chooseSixOption(manual){
   datasetTab.setAttribute('aria-selected',String(!manual));
   manualTab.setAttribute('aria-selected',String(manual));
@@ -304,8 +305,13 @@ function showSixTimeline(features){
   const list=document.querySelector('#sixResultObservations');list.replaceChildren();
   for(const observation of observations){const item=document.createElement('li');item.textContent=observation;list.append(item)}
 }
-function showSixResult(result,features,title){
+function showSixResult(result,features,title,source,sampleId=null){
+  currentSixResult={features:{...features},source,sampleId};
   document.querySelector('#sixMonthError').classList.add('hidden');
+  document.querySelector('#monthEditForm').classList.add('hidden');
+  const editNote=document.querySelector('#sixEditNote');
+  editNote.textContent=source==='sample_preview'?'Edited preview only. The original sample record has not been changed.':source==='manual'?'You can update a month here. These entries are not saved.':'';
+  editNote.classList.toggle('hidden',!editNote.textContent);
   document.querySelector('#sixResultTitle').textContent=title;
   const percentage=result.estimated_default_probability*100;
   document.querySelector('#sixResultProbability').textContent=`${percentage.toFixed(1)}%`;
@@ -316,8 +322,14 @@ function showSixResult(result,features,title){
   document.querySelector('#sixResultDecision').textContent='Use this as a general indication, not a decision about a person.';
   document.querySelector('#sixResultThreshold').textContent='A percentage is an estimate, not a guarantee of what will happen next month.';
   const history=document.querySelector('#sixResultHistory');history.replaceChildren();
-  const headers=document.createElement('div');headers.className='six-history-row six-history-head';for(const text of ['Month','Bill (INR)','Paid (INR)']){const span=document.createElement('span');span.textContent=text;headers.append(span)}history.append(headers);
-  for(let month=1;month<=6;month++){const datasetMonth=7-month;const row=document.createElement('div');row.className='six-history-row';for(const value of [`Month ${month}`,inr(features[`BILL_AMT${datasetMonth}`]),inr(features[`PAY_AMT${datasetMonth}`])]){const span=document.createElement('span');span.textContent=value;row.append(span)}history.append(row)}
+  const headers=document.createElement('div');headers.className='six-history-row six-history-head';for(const text of ['Month','Bill (INR)','Paid (INR)','Actions']){const span=document.createElement('span');span.textContent=text;headers.append(span)}history.append(headers);
+  for(let month=1;month<=6;month++){
+    const datasetMonth=7-month;const row=document.createElement('div');row.className='six-history-row';
+    for(const value of [`Month ${month}`,inr(features[`BILL_AMT${datasetMonth}`]),inr(features[`PAY_AMT${datasetMonth}`])]){const span=document.createElement('span');span.textContent=value;row.append(span)}
+    const actions=document.createElement('div');actions.className='month-actions';
+    for(const action of ['Update','Report']){const button=document.createElement('button');button.type='button';button.textContent=action;button.setAttribute('aria-label',`${action} Month ${month}`);button.addEventListener('click',()=>action==='Update'?openMonthEdit(month):reportMonth(month));actions.append(button)}
+    row.append(actions);history.append(row);
+  }
   showSixTimeline(features);
   document.querySelector('#sixMonthResult').classList.remove('hidden');
   document.querySelector('#sixMonthResult').scrollIntoView({behavior:'smooth',block:'start'});
@@ -326,15 +338,60 @@ document.querySelector('#datasetIdForm').addEventListener('submit',async event=>
   event.preventDefault();const button=event.currentTarget.querySelector('button');const id=Number(document.querySelector('#datasetId').value);
   if(!Number.isInteger(id)||id<1||id>30000){showSixError('Enter a sample ID from 1 to 30,000.');return}
   button.disabled=true;button.textContent='Checking…';
-  try{const response=await apiFetch(`/six-month/by-id/${id}`);if(!response.ok)throw new Error('That sample ID could not be loaded.');const result=await response.json();showSixResult(result,result.features,`Sample record ${id}`)}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Check this record'}
+  try{const response=await apiFetch(`/six-month/by-id/${id}`);if(!response.ok)throw new Error('That sample ID could not be loaded.');const result=await response.json();showSixResult(result,result.features,`Sample record ${id}`,'sample',id)}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Check this record'}
 });
 document.querySelector('#printSixSummary').addEventListener('click',()=>window.print());
 document.querySelector('#sixMonthForm').addEventListener('submit',async event=>{
   event.preventDefault();const button=event.currentTarget.querySelector('button');
   const features=Object.fromEntries([...new FormData(event.currentTarget)].map(([key,value])=>[key,Number(value)/INR_PER_TWD]));
   button.disabled=true;button.textContent='Estimating…';
-  try{const response=await apiFetch('/six-month/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});if(!response.ok)throw new Error('Check the amounts and try again.');const result=await response.json();showSixResult(result,features,'Entered six-month details')}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Estimate missed-payment chance'}
+  try{const response=await apiFetch('/six-month/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});if(!response.ok)throw new Error('Check the amounts and try again.');const result=await response.json();showSixResult(result,features,'Entered six-month details','manual')}catch(error){showSixError(error.message)}finally{button.disabled=false;button.textContent='Estimate missed-payment chance'}
 });
+function openMonthEdit(month){
+  if(!currentSixResult)return;
+  const form=document.querySelector('#monthEditForm'),key=7-month;
+  form.dataset.month=String(month);
+  document.querySelector('#monthEditTitle').textContent=`Update Month ${month}`;
+  document.querySelector('#monthEditHelp').textContent=currentSixResult.source==='manual'?'Change these entries to recalculate your estimate. The amounts are not saved.':'This recalculates a preview. It does not change the original sample record.';
+  form.elements.bill.value=(currentSixResult.features[`BILL_AMT${key}`]*INR_PER_TWD).toFixed(2);
+  form.elements.paid.value=(currentSixResult.features[`PAY_AMT${key}`]*INR_PER_TWD).toFixed(2);
+  document.querySelector('#monthEditError').classList.add('hidden');
+  form.classList.remove('hidden');form.scrollIntoView({behavior:'smooth',block:'center'});
+  form.elements.bill.focus();
+}
+document.querySelector('#cancelMonthEdit').addEventListener('click',()=>document.querySelector('#monthEditForm').classList.add('hidden'));
+document.querySelector('#monthEditForm').addEventListener('submit',async event=>{
+  event.preventDefault();if(!currentSixResult)return;
+  const form=event.currentTarget,month=Number(form.dataset.month),key=7-month;
+  const features={...currentSixResult.features};
+  features[`BILL_AMT${key}`]=Number(form.elements.bill.value)/INR_PER_TWD;
+  features[`PAY_AMT${key}`]=Number(form.elements.paid.value)/INR_PER_TWD;
+  const button=form.querySelector('button[type=submit]'),error=document.querySelector('#monthEditError');
+  button.disabled=true;button.textContent='Updating…';error.classList.add('hidden');
+  try{
+    const response=await apiFetch('/six-month/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({features})});
+    if(!response.ok)throw new Error('Check the two amounts and try again.');
+    const result=await response.json();
+    if(currentSixResult.source==='manual'){
+      document.querySelector(`#sixMonthForm [name="BILL_AMT${key}"]`).value=form.elements.bill.value;
+      document.querySelector(`#sixMonthForm [name="PAY_AMT${key}"]`).value=form.elements.paid.value;
+    }
+    const isSample=currentSixResult.source!=='manual',sampleId=currentSixResult.sampleId;
+    showSixResult(result,features,isSample?`Edited preview of sample record ${sampleId}`:'Entered six-month details',isSample?'sample_preview':'manual',sampleId);
+  }catch(cause){error.textContent=cause.message;error.classList.remove('hidden')}
+  finally{button.disabled=false;button.textContent='Update estimate'}
+});
+function reportMonth(month){
+  if(!currentSixResult)return;
+  const sampleId=currentSixResult.sampleId;
+  document.querySelector('#complaintDetails').open=true;
+  const form=document.querySelector('#complaintForm');
+  form.querySelector('[value="incorrect_record"]').checked=true;
+  form.elements.description.value=sampleId?`Sample record ${sampleId}, Month ${month}: The bill or payment amount looks incorrect. `:`Entered details, Month ${month}: I found an issue with the bill or payment amount. `;
+  document.querySelector('#complaintMessage').textContent='';
+  document.querySelector('#complaintBox').scrollIntoView({behavior:'smooth',block:'start'});
+  form.elements.description.focus();
+}
 if(location.pathname==='/research'){
   apiFetch('/six-month/model-info').then(response=>{
     if(!response.ok)throw new Error('Six-month results unavailable');
