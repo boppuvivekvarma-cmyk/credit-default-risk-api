@@ -6,6 +6,7 @@ tools/
 postman/
 *.pyc
 *.log
+.reviewer-key
 *.sqlite3
 !demo_profiles.sqlite3
 !six_month_records.sqlite3
