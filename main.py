@@ -203,6 +203,7 @@ def six_month_by_id(dataset_id: int):
             raise HTTPException(503, detail='Approved correction data is unavailable')
     return {'source': 'historical_uci_record', 'dataset_id': dataset_id,
             'approved_correction_months': sorted(approved),
+            'review_enabled': bool(os.getenv('REVIEW_API_KEY')),
             'features': features, **six_month_score(features)}
 
 

@@ -10,6 +10,8 @@ Each six-month timeline row has **Update** and **Report**. For a sample ID, Upda
 
 Demo reviewer routes: `GET /review/correction-requests` lists pending requests and `POST /review/correction-requests/{reference}` accepts `{"decision":"approved"|"rejected","note":"..."}`. Both require the `X-Review-Key` header matching the server-only `REVIEW_API_KEY` environment variable. Keep that key out of source control and the customer page. A reviewer must verify any proposed correction before approving it. `GET /correction-requests/{reference}` returns only the status and reviewer note for the holder of the unguessable reference. A production bank system would also need authenticated customers, document evidence, audit controls, and actual staff integration.
 
+The public deployment currently has no reviewer key by the project owner's choice. Correction requests can be recorded but remain pending; the customer page states this. No request goes to a real bank.
+
 Faculty evidence dashboard: https://credit-default-risk-api-vivek.onrender.com/research
 
 API docs: https://credit-default-risk-api-vivek.onrender.com/docs

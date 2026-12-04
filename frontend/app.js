@@ -306,11 +306,11 @@ function showSixTimeline(features){
   for(const observation of observations){const item=document.createElement('li');item.textContent=observation;list.append(item)}
 }
 function showSixResult(result,features,title,source,sampleId=null){
-  currentSixResult={features:{...features},source,sampleId};
+  currentSixResult={features:{...features},source,sampleId,reviewEnabled:result.review_enabled};
   document.querySelector('#sixMonthError').classList.add('hidden');
   document.querySelector('#monthEditForm').classList.add('hidden');
   const editNote=document.querySelector('#sixEditNote');
-  editNote.textContent=source==='manual'?'You can edit a month here. These entries are not saved.':result.approved_correction_months?.length?`Months ${result.approved_correction_months.join(', ')} include approved demo corrections. The original historical file remains unchanged.`:'For a sample record, Update sends a correction request for demo review. The amount stays unchanged until approval.';
+  editNote.textContent=source==='manual'?'You can edit a month here. These entries are not saved.':!result.review_enabled?'Demo review is currently disabled. Correction requests can be recorded, but they will remain pending until a reviewer is enabled.':result.approved_correction_months?.length?`Months ${result.approved_correction_months.join(', ')} include approved demo corrections. The original historical file remains unchanged.`:'For a sample record, Update sends a correction request for demo review. The amount stays unchanged until approval.';
   editNote.classList.toggle('hidden',!editNote.textContent);
   document.querySelector('#sixResultTitle').textContent=title;
   const percentage=result.estimated_default_probability*100;
@@ -353,7 +353,7 @@ function openMonthEdit(month){
   form.dataset.month=String(month);
   const isSample=currentSixResult.source!=='manual';
   document.querySelector('#monthEditTitle').textContent=isSample?`Request a correction for Month ${month}`:`Edit Month ${month}`;
-  document.querySelector('#monthEditHelp').textContent=isSample?'Enter the amounts you believe are correct. A demo reviewer must check the request before this sample view changes. This is not sent to a real bank.':'Change these entries to recalculate your estimate. The amounts are not saved.';
+  document.querySelector('#monthEditHelp').textContent=isSample?(currentSixResult.reviewEnabled?'Enter the amounts you believe are correct. A demo reviewer must check the request before this sample view changes. This is not sent to a real bank.':'You can record a correction request, but demo review is currently disabled, so it will stay pending. This is not sent to a real bank.'):'Change these entries to recalculate your estimate. The amounts are not saved.';
   document.querySelector('#correctionReasonLabel').classList.toggle('hidden',!isSample);
   form.elements.reason.required=isSample;
   form.querySelector('button[type=submit]').textContent=isSample?'Send correction request':'Update estimate';
@@ -379,7 +379,7 @@ document.querySelector('#monthEditForm').addEventListener('submit',async event=>
         body:JSON.stringify({dataset_id:sampleId,month,proposed_bill_inr:Number(form.elements.bill.value),proposed_paid_inr:Number(form.elements.paid.value),reason:form.elements.reason.value.trim()})});
       if(!response.ok){const detail=(await response.json()).detail;throw new Error(response.status===429?'Too many requests. Please try later.':typeof detail==='string'?detail:'Could not save the request. Check the amounts and reason.')}
       const saved=await response.json();
-      document.querySelector('#correctionMessage').textContent=`Request ${saved.reference} is pending demo review. The displayed amount has not changed. Save this reference to check its status below.`;
+      document.querySelector('#correctionMessage').textContent=`Request ${saved.reference} was recorded and the displayed amount has not changed. ${currentSixResult.reviewEnabled?'It is pending demo review.':'Demo review is currently disabled, so it will remain pending.'} Save this reference to check its status below.`;
       document.querySelector('#correctionStatusForm').elements.reference.value=saved.reference;
       form.classList.add('hidden');
     }else{
