@@ -1,6 +1,6 @@
 services:
   - type: web
     runtime: docker
-    name: credit-default-risk-api
+    name: credit-default-risk-app
     plan: free
-    healthCheckPath: /health
+    healthCheckPath: /_stcore/health

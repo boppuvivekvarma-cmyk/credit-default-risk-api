@@ -1,8 +1,8 @@
 *
 !Dockerfile
-!requirements-api.txt
-!main.py
-!train_model.py
-!model.pkl
-!model_6month.pkl
-!six_month_records.sqlite3
+!requirements.txt
+!app.py
+!src
+!src/**
+!models
+!models/credit_risk.joblib
