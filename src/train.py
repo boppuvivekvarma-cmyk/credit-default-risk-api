@@ -43,6 +43,7 @@ def metric_row(name, labels, probabilities):
     return {'model': name, 'roc_auc': roc_auc_score(labels, probabilities),
             'pr_auc': average_precision_score(labels, probabilities),
             'brier': brier_score_loss(labels, probabilities),
+            'cost_at_050': total_cost(labels, probabilities, .5),
             'accuracy': accuracy_score(labels, predictions),
             'precision': precision_score(labels, predictions, zero_division=0),
             'recall': recall_score(labels, predictions, zero_division=0),
@@ -61,6 +62,8 @@ def compare_models(train, validation):
     labels = validation['default'].to_numpy()
     rows.append(metric_row('Predict nobody defaults', labels, labels * 0.0))
     rows.append(metric_row('Predict everyone defaults', labels, labels * 0.0 + 1))
+    rule = (validation['PAY_1'] >= 2).astype(float).to_numpy()
+    rows.append(metric_row('Rule: PAY_1 >= 2', labels, rule))
     return fitted, probabilities, pd.DataFrame(rows)
 
 

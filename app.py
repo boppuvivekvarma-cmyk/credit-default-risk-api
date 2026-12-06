@@ -6,7 +6,8 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
-from src.cost import best_threshold, counts, expected_loss, score_batch, threshold_table, zone
+from src.cost import (best_threshold, counts, expected_loss, score_batch,
+                      sensitivity_table, threshold_table, zone)
 from src.data_prep import MODEL_COLUMNS, read_customer_csv
 from src.reasons import explain_customer
 from src.settings import COST_FALSE_NEGATIVE, COST_FALSE_POSITIVE, MODEL_FILE
@@ -239,16 +240,34 @@ def show_simulator():
              f'Non-defaults flagged: **{measured["false_positive"] / non_defaults:.1%}** · '
              f'Records below cutoff: **{(probabilities < chosen).mean():.1%}**')
     st.write(f'Lowest-cost cutoff under these assumptions: **{optimal:.0%}**')
-    show_cost_chart(table, optimal, chosen)
+    theoretical = false_positive_cost / (false_positive_cost + false_negative_cost)
+    show_cost_chart(table, optimal, chosen, theoretical)
+    show_policy_details(false_positive_cost, false_negative_cost, theoretical)
     st.caption('A false alarm flags a non-default; a missed default leaves a default unflagged. Correct flags have zero assumed cost here.')
 
 
-def show_cost_chart(table, optimal, chosen):
-    """Mark the least-cost and currently selected validation thresholds."""
+def show_policy_details(cost_fp, cost_fn, theoretical):
+    """Show the assumed cost matrix and how its ratio shifts the cutoff."""
+    with st.expander('Cost assumptions and sensitivity'):
+        matrix = pd.DataFrame({'Not flagged': ['0', f'{cost_fn:,}'],
+                               'Flagged': [f'{cost_fp:,}', '0']},
+                              index=['No default', 'Default'])
+        st.write('Assumed cost matrix (cost units):')
+        st.table(matrix)
+        st.write(f'Theoretical break-even cutoff: {cost_fp:,} / ({cost_fp:,} + {cost_fn:,}) = **{theoretical:.1%}**.')
+        st.caption('This theoretical rule assumes well-calibrated probabilities; the chart uses measured validation cost.')
+        sensitivity = sensitivity_table(labels, probabilities, cost_fp)
+        st.write('Best measured cutoff when the missed-default cost changes relative to the false-alarm cost:')
+        st.line_chart(sensitivity.set_index('FN_to_FP_ratio')['best_threshold'])
+
+
+def show_cost_chart(table, optimal, chosen, theoretical):
+    """Mark the measured, selected, and theoretical review cutoffs."""
     figure, axis = plt.subplots(figsize=(7, 3))
     axis.plot(table['threshold'], table['total_cost'], label='Assumed validation cost')
     axis.axvline(optimal, color='green', linestyle='--', label=f'Lowest cost: {optimal:.0%}')
     axis.axvline(chosen, color='orange', linestyle=':', label=f'Current: {chosen:.0%}')
+    axis.axvline(theoretical, color='slateblue', linestyle='-.', label=f'Theory: {theoretical:.0%}')
     axis.set(xlabel='Review threshold', ylabel='Assumed cost units')
     axis.legend(); figure.tight_layout()
     st.pyplot(figure); plt.close(figure)
