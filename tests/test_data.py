@@ -9,7 +9,7 @@ import joblib
 import shap
 
 from src.cost import score_batch
-from src.data_prep import MODEL_COLUMNS, load_data, read_customer_csv, split_data
+from src.data_prep import MODEL_COLUMNS, load_data, lookup_account, read_customer_csv, split_data
 from src.features import FEATURE_COLUMNS, add_features
 from src.settings import MODEL_FILE
 
@@ -39,6 +39,37 @@ def test_invalid_batch_is_rejected():
     sample = load_data().head(1).drop(columns=['BILL_AMT6'])
     with pytest.raises(ValueError, match='BILL_AMT6'):
         read_customer_csv(StringIO(sample.to_csv(index=False)))
+
+
+def test_id_search_is_exact_and_keeps_leading_zeros():
+    sample = load_data().head(2).drop(columns=['default'])
+    sample['ID'] = ['0012', '12']
+    uploaded = read_customer_csv(StringIO(sample.to_csv(index=False)))
+    assert uploaded['ID'].tolist() == ['0012', '12']
+    assert lookup_account(uploaded, '0012')['ID'].tolist() == ['0012']
+    assert lookup_account(uploaded, '12')['ID'].tolist() == ['12']
+    assert lookup_account(uploaded, '1').empty
+    with pytest.raises(ValueError, match='digits only'):
+        lookup_account(uploaded, 'abc')
+    with pytest.raises(ValueError, match='Enter a Customer ID'):
+        lookup_account(uploaded, '')
+
+
+def test_duplicate_ids_are_returned_for_selection():
+    sample = load_data().head(2).drop(columns=['default'])
+    sample['ID'] = ['7', '7']
+    uploaded = read_customer_csv(StringIO(sample.to_csv(index=False)))
+    assert len(lookup_account(uploaded, '7')) == 2
+
+
+def test_id_search_requires_id_column_and_valid_model_rows():
+    sample = load_data().head(1).drop(columns=['default', 'ID'])
+    uploaded = read_customer_csv(StringIO(sample.to_csv(index=False)))
+    with pytest.raises(ValueError, match='ID column'):
+        lookup_account(uploaded, '1')
+    with pytest.raises(ValueError, match='Customer IDs cannot be blank'):
+        read_customer_csv(StringIO('ID,' + ','.join(MODEL_COLUMNS) + '\n,' +
+                                   ','.join(str(sample.iloc[0][column]) for column in MODEL_COLUMNS)))
 
 
 def test_one_row_upload_uses_saved_model():

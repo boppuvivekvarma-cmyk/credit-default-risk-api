@@ -10,7 +10,7 @@ import streamlit as st
 
 from src.cost import (best_threshold, counts, expected_loss, low_cutoff_for_capacity,
                       score_batch, sensitivity_table, threshold_table, zone)
-from src.data_prep import MODEL_COLUMNS, read_customer_csv
+from src.data_prep import MODEL_COLUMNS, lookup_account, read_customer_csv
 from src.reasons import explain_customer
 from src.settings import MODEL_FILE
 
@@ -84,6 +84,8 @@ def show_overview():
             st.button('Review one account', on_click=go_to, args=('Review one account',))
     if 'latest_batch' in st.session_state:
         show_dashboard(st.session_state.latest_batch)
+    if st.session_state.get('analyzed_accounts'):
+        show_search_dashboard()
     st.caption('No bank database is connected. Uploaded rows are processed in memory. Saved results stay in this browser session only.')
 
 
@@ -97,6 +99,26 @@ def show_dashboard(data):
     d.metric('Estimated defaults', f'{data.default_probability.sum():.1f}')
     st.caption('Estimated defaults is the sum of model probabilities, not a known count of future defaults. This summary covers one uploaded file, not a bank portfolio.')
     show_portfolio_breakdown(data)
+
+
+def show_search_dashboard():
+    """Show unique ID searches analyzed in this browser session."""
+    records = pd.DataFrame(st.session_state.analyzed_accounts.values())
+    st.subheader('Accounts analyzed by ID this session')
+    a, b, c = st.columns(3)
+    a.metric('Unique accounts', f'{len(records):,}')
+    b.metric('High-risk band', f"{(records.review_priority == 'Priority review').sum():,}")
+    c.metric('Average default estimate', f'{records.default_probability.mean():.1%}')
+    st.caption('Each ID is counted once. Re-analysis updates its latest result. These are uploaded demo records, not a live bank portfolio.')
+    distribution = records.review_priority.value_counts().reindex(
+        ['Routine review', 'Manual review', 'Priority review'], fill_value=0)
+    st.bar_chart(distribution.rename('Accounts'), horizontal=True)
+    recent = records.sort_values('analyzed_at', ascending=False).head(10).copy()
+    recent['Default estimate (%)'] = recent.default_probability * 100
+    st.write('Recent analyses')
+    st.dataframe(recent[['analyzed_at', 'customer_id', 'Default estimate (%)', 'review_priority']],
+                 hide_index=True, width='stretch', column_config={
+                     'Default estimate (%)': st.column_config.NumberColumn(format='%.1f')})
 
 
 def go_to(page):
@@ -123,6 +145,9 @@ def show_single(low_threshold):
     st.title('Review one account')
     st.caption('Use an exported account row when available. Results are saved only if you choose Save result to session history.')
     st.warning('Educational demo: use anonymized sample data only, not real customer records.')
+    show_customer_search(low_threshold)
+    st.divider()
+    st.subheader('Other ways to review one account')
     method = st.radio('Account details', ['Upload a CSV row', 'Enter details manually'], horizontal=True)
     if method == 'Upload a CSV row':
         sample_file = Path(__file__).parent / 'examples' / 'bank_officer_single.csv'
@@ -144,6 +169,82 @@ def show_single(low_threshold):
         show_customer_result(data.iloc[0].to_dict(), low_threshold)
         return
     show_manual_entry(low_threshold)
+
+
+def clear_customer_search():
+    """Clear the current ID and its displayed match without removing the uploaded file."""
+    st.session_state.customer_search_id = ''
+    st.session_state.pop('search_matches', None)
+    st.session_state.pop('search_analyzed_key', None)
+
+
+def show_customer_search(low_threshold):
+    """Find one exact ID in a session CSV, then score its saved feature row."""
+    st.subheader('Search Customer Account')
+    st.caption('Search only the anonymized CSV uploaded in this browser session. ID is never used for prediction.')
+    upload = st.file_uploader('Upload a customer dataset with an ID column', type='csv',
+                              key='account_search_upload')
+    if upload is not None and st.session_state.get('account_dataset_file') != upload.file_id:
+        data = read_upload(upload)
+        if data is not None:
+            st.session_state.account_dataset = data
+            st.session_state.account_dataset_file = upload.file_id
+            st.session_state.account_dataset_name = upload.name
+            st.session_state.pop('search_matches', None)
+            st.session_state.pop('search_analyzed_key', None)
+    data = st.session_state.get('account_dataset')
+    if data is None:
+        st.info('Upload a CSV here or on Review a file before searching by ID.')
+    else:
+        st.caption(f'Available file: {st.session_state.get("account_dataset_name", "uploaded CSV")} · {len(data):,} rows')
+    st.text_input('Customer ID', key='customer_search_id', placeholder='Enter the exact ID, including leading zeros')
+    search_col, clear_col = st.columns([1, 1])
+    search = search_col.button('Search Account')
+    clear_col.button('Clear Search', on_click=clear_customer_search)
+    if search:
+        st.session_state.pop('search_matches', None)
+        st.session_state.pop('search_analyzed_key', None)
+        if data is None:
+            st.error('No customer dataset is available. Upload a CSV first.')
+        else:
+            try:
+                matches = lookup_account(data, st.session_state.customer_search_id)
+            except ValueError as error:
+                st.error(str(error))
+            else:
+                if matches.empty:
+                    st.warning('Customer ID not found in the uploaded CSV. Check the exact ID and try again.')
+                else:
+                    st.session_state.search_matches = matches
+    matches = st.session_state.get('search_matches')
+    if matches is None or matches.empty:
+        return
+    if len(matches) > 1:
+        st.warning(f'{len(matches)} rows have this Customer ID. Select the correct CSV row before analyzing.')
+        selected_index = st.selectbox('Matching CSV row', matches.index.tolist(),
+                                      format_func=lambda index: f'CSV row {index + 2}')
+    else:
+        selected_index = matches.index[0]
+    customer = matches.loc[selected_index].to_dict()
+    st.write(f'Customer ID: **{customer["ID"]}** · CSV row {selected_index + 2}')
+    a, b = st.columns(2)
+    a.metric('Credit limit (TWD)', f'{customer["LIMIT_BAL"]:,.0f}')
+    b.metric('Latest statement bill (TWD)', f'{customer["BILL_AMT1"]:,.0f}')
+    st.caption(f'Latest bill-to-limit ratio: {max(customer["BILL_AMT1"], 0) / customer["LIMIT_BAL"]:.1%}. This is not a verified current outstanding balance.')
+    show_history(customer)
+    account_key = (str(customer['ID']), int(selected_index))
+    if st.button('Analyze Credit Risk'):
+        probability = float(score(pd.DataFrame([customer]))[0])
+        priority = zone([probability], low_threshold, threshold)[0]
+        records = st.session_state.get('analyzed_accounts', {})
+        records[str(customer['ID'])] = {'analyzed_at': datetime.now().astimezone().isoformat(timespec='seconds'),
+                                       'customer_id': str(customer['ID']),
+                                       'default_probability': probability,
+                                       'review_priority': priority}
+        st.session_state.analyzed_accounts = records
+        st.session_state.search_analyzed_key = account_key
+    if st.session_state.get('search_analyzed_key') == account_key:
+        show_customer_result(customer, low_threshold, include_history=False)
 
 
 def show_manual_entry(low_threshold):
@@ -180,7 +281,7 @@ def read_upload(upload):
     return data
 
 
-def show_customer_result(customer, low_threshold):
+def show_customer_result(customer, low_threshold, include_history=True):
     """Display one prediction with human-review and explanation caveats."""
     probability = float(score(pd.DataFrame([customer]))[0])
     priority = zone([probability], low_threshold, threshold)[0]
@@ -194,6 +295,9 @@ def show_customer_result(customer, low_threshold):
         b.metric('Next-month default estimate', f'{probability:.1%}')
         c.metric('Estimated exposure loss', f'{expected_loss(probability, customer["LIMIT_BAL"]):,.0f} TWD')
     st.caption('This is a risk estimate from historical data. An officer makes the lending decision.')
+    st.write(f'Model classification at the saved {threshold:.0%} review cutoff: '
+             f'**{"Default flagged" if probability >= threshold else "Not flagged"}**. '
+             'This is not an approval or rejection.')
     show_probability_meter(probability, priority)
     show_priority_legend(low_threshold)
     if st.button('Save result to session history', key='save_single_result'):
@@ -202,7 +306,8 @@ def show_customer_result(customer, low_threshold):
                                          'review_priority': priority}]), 'One account')
         st.success('Saved in this browser session. Open Prediction history to compare it.')
     show_latest_payment_what_if(customer, probability)
-    show_history(customer)
+    if include_history:
+        show_history(customer)
     st.subheader('Points to check')
     st.caption('SHAP estimates how each feature moved this model’s result from its average prediction. These are not causes or lending reasons.')
     reasons = explain_customer(model, customer, get_shap_explainer())
@@ -279,6 +384,9 @@ def show_batch(low_threshold):
     data = read_upload(upload)
     if data is None:
         return
+    st.session_state.account_dataset = data
+    st.session_state.account_dataset_file = upload.file_id
+    st.session_state.account_dataset_name = upload.name
     display_batch_results(data, low_threshold, upload.file_id)
 
 
@@ -312,8 +420,8 @@ def display_batch_results(data, low_threshold, file_id):
     visible = data if group == 'All' else data[data['review_priority'] == group]
     search = st.text_input('Find CSV row or account ID', placeholder='Optional')
     if search:
-        row_match = visible['CSV row'].astype(str).str.contains(search, regex=False)
-        id_match = visible['ID'].astype(str).str.contains(search, regex=False) if 'ID' in visible else False
+        row_match = visible['CSV row'].astype(str).eq(search.strip())
+        id_match = visible['ID'].astype(str).eq(search.strip()) if 'ID' in visible else False
         visible = visible[row_match | id_match]
     visible = visible.copy()
     visible['Default estimate (%)'] = visible['default_probability'] * 100

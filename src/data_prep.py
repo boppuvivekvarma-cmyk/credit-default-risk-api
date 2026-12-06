@@ -46,10 +46,28 @@ def clean_data(frame, require_target=True):
 
 def read_customer_csv(upload):
     """Read a customer CSV and reject files without account rows."""
-    data = clean_data(pd.read_csv(upload), require_target=False)
+    data = clean_data(pd.read_csv(upload, dtype={'ID': 'string'}), require_target=False)
     if data.empty:
         raise ValueError('The uploaded CSV has no account rows.')
+    if 'ID' in data:
+        data['ID'] = data['ID'].str.strip()
+        if data['ID'].isna().any() or data['ID'].eq('').any():
+            raise ValueError('Customer IDs cannot be blank.')
     return data
+
+
+def lookup_account(data, customer_id):
+    """Return exact ID matches while preserving leading zeros."""
+    if 'ID' not in data:
+        raise ValueError('This CSV has no ID column. Upload a file with an ID heading.')
+    requested = str(customer_id).strip()
+    if not requested:
+        raise ValueError('Enter a Customer ID before searching.')
+    if len(requested) > 128 or any(ord(character) < 32 for character in requested):
+        raise ValueError('Customer ID contains invalid characters or is too long.')
+    if data['ID'].str.fullmatch(r'[0-9]+').all() and not requested.isdecimal():
+        raise ValueError('This file uses numeric Customer IDs. Enter digits only.')
+    return data.loc[data['ID'].eq(requested)].copy()
 
 
 def load_data(path=DATA_FILE):
