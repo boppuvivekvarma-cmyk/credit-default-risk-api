@@ -72,7 +72,13 @@ def show_single(low_threshold):
     st.warning('Educational demo: use anonymized sample data only, not real customer records.')
     method = st.radio('Account details', ['Upload a CSV row', 'Enter details manually'], horizontal=True)
     if method == 'Upload a CSV row':
-        download_template()
+        sample_file = Path(__file__).parent / 'examples' / 'bank_officer_single.csv'
+        sample_column, template_column = st.columns(2)
+        with sample_column:
+            st.download_button('Download one-account example', sample_file.read_bytes(),
+                               sample_file.name, 'text/csv')
+        with template_column:
+            download_template()
         upload = st.file_uploader('Choose a CSV containing one account', type='csv')
         if upload is None:
             return
@@ -158,14 +164,18 @@ def show_batch(low_threshold):
     """Validate, score, and download an uploaded CSV without saving it."""
     st.title('Review a customer file')
     st.warning('Educational demo: upload anonymized sample data only, not real customer records.')
-    sample_file = Path(__file__).parent / 'examples' / 'bank_officer_upload.csv'
+    choices = {'10 accounts': 'bank_officer_small.csv',
+               '30 accounts': 'bank_officer_upload.csv',
+               '500 accounts': 'bank_officer_large.csv'}
+    size = st.selectbox('Choose a practice file', list(choices), index=1)
+    sample_file = Path(__file__).parent / 'examples' / choices[size]
     sample_column, template_column = st.columns(2)
     with sample_column:
         st.download_button('Download filled sample CSV', sample_file.read_bytes(),
-                           'bank_officer_upload.csv', 'text/csv')
+                           sample_file.name, 'text/csv')
     with template_column:
         download_template()
-    st.caption('The filled sample contains 30 historical UCI records. Download it, then upload it below to try the review queue.')
+    st.caption(f'The selected file contains {size} from historical UCI records. Download it, then upload it below.')
     upload = st.file_uploader('Upload a CSV with the required six-month columns', type='csv')
     st.caption('The blank template has every required heading. ID helps identify rows but is not used in scoring.')
     if upload is None:

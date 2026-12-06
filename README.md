@@ -12,7 +12,7 @@ A small teaching prototype for a bank credit officer. It compares three classifi
 
 Streamlit prints a local URL, usually `http://localhost:8501`. The training script prints real measured results and writes one model bundle to `models/credit_risk.joblib`. To run tests: `.\venv\Scripts\python.exe -m pytest tests/test_cost.py tests/test_data.py -q`.
 
-For a quick app demonstration, open **Review a file**, click **Download filled sample CSV**, then upload that file on the same page. The included `examples/bank_officer_upload.csv` contains the first 30 anonymized UCI records with the 19 required inputs and source `ID`. It omits the known default outcome and demographic fields. The example is historical Taiwan data, not bank customer data; the model calculates scores when the file is uploaded.
+For a quick app demonstration, **Review one account** offers a filled one-row CSV. **Review a file** offers filled CSVs with 10, 30, or 500 rows; select a size, download it, and upload it on the same page. The four files in `examples/` contain anonymized UCI records with the 19 required inputs and source `ID`. They omit the known default outcome and demographic fields. These are historical Taiwan records, not bank customer data; the model calculates scores when a file is uploaded.
 
 ## Files and flow
 

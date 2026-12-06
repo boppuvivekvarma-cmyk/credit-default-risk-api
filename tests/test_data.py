@@ -1,5 +1,6 @@
 """Protect the feature schema and leak-free data split."""
 from io import StringIO
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -60,3 +61,17 @@ def test_batch_download_columns_match_scored_rows():
     assert downloaded['CSV row'].tolist() == [2, 3]
     assert downloaded['ID'].tolist() == sample['ID'].tolist()
     assert {'default_probability', 'review_priority', 'expected_loss'} <= set(downloaded)
+
+
+@pytest.mark.parametrize('name,rows', [
+    ('bank_officer_single.csv', 1), ('bank_officer_small.csv', 10),
+    ('bank_officer_upload.csv', 30), ('bank_officer_large.csv', 500)])
+def test_practice_csv_is_ready_to_score(name, rows):
+    """Keep every downloadable example compatible with the deployed model."""
+    data = read_customer_csv(Path('examples') / name)
+    assert len(data) == rows
+    assert {'default', 'SEX', 'AGE', 'MARRIAGE', 'EDUCATION'}.isdisjoint(data)
+    bundle = joblib.load(MODEL_FILE)
+    scored = score_batch(bundle['model'], data, .07, bundle['threshold'])
+    assert len(scored) == rows
+    assert scored['default_probability'].between(0, 1).all()
