@@ -1,9 +1,11 @@
-"""Four-page decision-support demonstration for a bank credit officer."""
+"""Decision-support demonstration for a bank credit officer."""
+from datetime import datetime
 from pathlib import Path
 
 import joblib
 import matplotlib.pyplot as plt
 import pandas as pd
+import shap
 import streamlit as st
 
 from src.cost import (best_threshold, counts, expected_loss, low_cutoff_for_capacity,
@@ -29,6 +31,12 @@ def score(frame):
     return model.predict_proba(frame[MODEL_COLUMNS])[:, 1]
 
 
+@st.cache_resource
+def get_shap_explainer():
+    """Build the Random Forest explainer once per app process."""
+    return shap.TreeExplainer(model.named_steps['classifier'])
+
+
 def priority_style(value):
     """Colour only the review-priority label in an uploaded queue."""
     colours = {'Routine review': ('#E7F4EB', '#1D5F45'),
@@ -44,6 +52,17 @@ def show_priority_legend(low_threshold):
                f'Amber · Manual: {low_threshold:.0%} to below {threshold:.0%}  |  '
                f'Red · Priority: {threshold:.0%} or above. '
                'These are review priorities, not lending decisions.')
+
+
+def show_probability_meter(probability, priority):
+    """Display the estimated probability with its review band."""
+    band = {'Routine review': 'Low', 'Manual review': 'Medium',
+            'Priority review': 'High'}[priority]
+    colour = priority.lower().replace(' ', '-')
+    st.markdown(f'<div class="probability-track"><div class="probability-fill {colour}" '
+                f'style="width:{probability * 100:.1f}%"></div></div>',
+                unsafe_allow_html=True)
+    st.caption(f'{probability:.1%} estimated chance of default next month · {band} risk band based on review cutoffs')
 
 
 def show_overview():
@@ -63,7 +82,21 @@ def show_overview():
             st.markdown('#### Review one account')
             st.write('Upload one account row or enter its six-month history manually.')
             st.button('Review one account', on_click=go_to, args=('Review one account',))
-    st.caption('No bank database is connected. Uploaded rows are processed in memory and are not retained by this app.')
+    if 'latest_batch' in st.session_state:
+        show_dashboard(st.session_state.latest_batch)
+    st.caption('No bank database is connected. Uploaded rows are processed in memory. Saved results stay in this browser session only.')
+
+
+def show_dashboard(data):
+    """Summarize only the most recently scored upload in this session."""
+    st.subheader('Latest uploaded file')
+    a, b, c, d = st.columns(4)
+    a.metric('Applications reviewed', f'{len(data):,}')
+    b.metric('Flagged for priority review', f"{(data.review_priority == 'Priority review').sum():,}")
+    c.metric('Average default estimate', f'{data.default_probability.mean():.1%}')
+    d.metric('Estimated defaults', f'{data.default_probability.sum():.1f}')
+    st.caption('Estimated defaults is the sum of model probabilities, not a known count of future defaults. This summary covers one uploaded file, not a bank portfolio.')
+    show_portfolio_breakdown(data)
 
 
 def go_to(page):
@@ -88,7 +121,7 @@ def customer_inputs():
 def show_single(low_threshold):
     """Review one uploaded row or a manually entered account."""
     st.title('Review one account')
-    st.caption('Use an exported account row when available. Nothing is saved by this app.')
+    st.caption('Use an exported account row when available. Results are saved only if you choose Save result to session history.')
     st.warning('Educational demo: use anonymized sample data only, not real customer records.')
     method = st.radio('Account details', ['Upload a CSV row', 'Enter details manually'], horizontal=True)
     if method == 'Upload a CSV row':
@@ -118,15 +151,16 @@ def show_manual_entry(low_threshold):
     with st.form('customer'):
         customer = customer_inputs()
         submitted = st.form_submit_button('Calculate review estimate')
-    if not submitted:
-        return
-    if customer['LIMIT_BAL'] is None:
+    if submitted and customer['LIMIT_BAL'] is None:
         st.error('Credit limit is blank. Enter it in the first field above, then calculate again.')
         return
-    if any(value is None for value in customer.values()):
+    if submitted and any(value is None for value in customer.values()):
         st.warning('Complete every month’s repayment code, bill, and paid amount, then calculate again.')
         return
-    show_customer_result(customer, low_threshold)
+    if submitted:
+        st.session_state.manual_customer = customer
+    if 'manual_customer' in st.session_state:
+        show_customer_result(st.session_state.manual_customer, low_threshold)
 
 
 def download_template():
@@ -160,16 +194,23 @@ def show_customer_result(customer, low_threshold):
         b.metric('Next-month default estimate', f'{probability:.1%}')
         c.metric('Estimated exposure loss', f'{expected_loss(probability, customer["LIMIT_BAL"]):,.0f} TWD')
     st.caption('This is a risk estimate from historical data. An officer makes the lending decision.')
+    show_probability_meter(probability, priority)
     show_priority_legend(low_threshold)
+    if st.button('Save result to session history', key='save_single_result'):
+        save_history_rows(pd.DataFrame([{'account': str(customer.get('ID', 'Manual entry')),
+                                         'default_probability': probability,
+                                         'review_priority': priority}]), 'One account')
+        st.success('Saved in this browser session. Open Prediction history to compare it.')
     show_latest_payment_what_if(customer, probability)
     show_history(customer)
     st.subheader('Points to check')
-    st.caption('Approximate associations from a separate explanation analysis; they are not causes.')
-    reasons = explain_customer(saved['explainer'], customer)
-    for reason in reasons:
-        st.write('•', reason)
-    if not reasons:
-        st.write('No specific account detail stood out in the explanation analysis.')
+    st.caption('SHAP estimates how each feature moved this model’s result from its average prediction. These are not causes or lending reasons.')
+    reasons = explain_customer(model, customer, get_shap_explainer())
+    st.session_state.last_result = {'probability': probability, 'priority': priority,
+                                    'reasons': reasons}
+    for reason, impact in reasons:
+        direction = 'raised' if impact > 0 else 'lowered'
+        st.write(f'• {reason} — {direction} the estimate by {abs(impact) * 100:.1f} percentage points')
     with st.expander('Assumed cost calculation'):
         st.write(f'If a default is missed: {probability * cost_fn:,.0f} cost units. '
                  f'If a non-default is flagged: {(1 - probability) * cost_fp:,.0f} cost units.')
@@ -198,6 +239,21 @@ def show_history(customer, expanded=False):
                      'Paid (TWD)': float(customer[f'PAY_AMT{month}'])})
     with st.expander('Verify six-month account history', expanded=expanded):
         st.dataframe(pd.DataFrame(rows), hide_index=True, width='stretch')
+
+
+def show_portfolio_breakdown(data):
+    """Compare uploaded accounts by their latest repayment status."""
+    groups = data['PAY_1'].gt(0).map({True: 'Delay recorded',
+                                       False: 'Current or no delay'})
+    summary = data.groupby(groups).agg(
+        accounts=('default_probability', 'size'),
+        average_default_estimate=('default_probability', 'mean'),
+        priority_reviews=('review_priority', lambda values: (values == 'Priority review').sum()))
+    summary['average_default_estimate'] *= 100
+    with st.expander('Portfolio breakdown by latest repayment'):
+        st.dataframe(summary, column_config={
+            'average_default_estimate': st.column_config.NumberColumn(format='%.1f%%')})
+        st.caption('Groups come from the uploaded repayment codes; income and loan categories are unavailable.')
 
 
 def show_batch(low_threshold):
@@ -238,10 +294,19 @@ def display_batch_results(data, low_threshold, file_id):
     workload = data['review_priority'].value_counts()
     st.write('Workload: ' + ' · '.join(
         f'{name}: {workload.get(name, 0)}' for name in ('Routine review', 'Manual review', 'Priority review')))
-    a, b, c = st.columns(3)
+    a, b, c, d = st.columns(4)
     a.metric('Accounts in file', f'{len(data):,}')
     b.metric('Priority reviews', f"{(data['review_priority'] == 'Priority review').sum():,}")
-    c.metric('Estimated total loss', f"{data['expected_loss'].sum():,.0f} TWD")
+    c.metric('Average default estimate', f"{data['default_probability'].mean():.1%}")
+    d.metric('Estimated total loss', f"{data['expected_loss'].sum():,.0f} TWD")
+    show_portfolio_breakdown(data)
+    st.session_state.latest_batch = data[['PAY_1', 'default_probability', 'review_priority']].copy()
+    if st.button('Save these results to session history', key=f'save_batch_{file_id}'):
+        accounts = data['ID'].astype(str) if 'ID' in data else data['CSV row'].map(lambda n: f'CSV row {n}')
+        history_rows = data[['default_probability', 'review_priority']].copy()
+        history_rows.insert(0, 'account', accounts.to_numpy())
+        save_history_rows(history_rows, 'CSV upload')
+        st.success(f'Saved {len(data):,} results in this browser session.')
     st.subheader('Review queue')
     group = st.selectbox('Review priority', ['All', 'Priority review', 'Manual review', 'Routine review'])
     visible = data if group == 'All' else data[data['review_priority'] == group]
@@ -271,11 +336,95 @@ def display_batch_results(data, low_threshold, file_id):
     st.download_button('Download scored CSV', data.to_csv(index=False), 'scored_customers.csv', 'text/csv')
 
 
+def save_history_rows(rows, source):
+    """Keep score metadata in session memory; never retain statement amounts."""
+    saved_at = datetime.now().astimezone().isoformat(timespec='microseconds')
+    snapshot = rows.copy()
+    snapshot.insert(0, 'saved_at', saved_at)
+    snapshot.insert(1, 'source', source)
+    previous = st.session_state.get('prediction_history', pd.DataFrame())
+    st.session_state.prediction_history = pd.concat([previous, snapshot], ignore_index=True)
+
+
+def show_prediction_history():
+    """Search, compare, and inspect changes in this session's saved estimates."""
+    st.title('Prediction history')
+    st.caption('Results saved in this browser session only. Closing the session clears them; no bank database is connected.')
+    history = st.session_state.get('prediction_history')
+    if history is None or history.empty:
+        st.info('Save a result from Review one account or Review a file to begin.')
+        return
+    query = st.text_input('Search account ID or source')
+    visible = history
+    if query:
+        visible = history[history.account.str.contains(query, case=False, regex=False) |
+                          history.source.str.contains(query, case=False, regex=False)]
+    st.metric('Saved results', f'{len(visible):,}')
+    shown = visible.copy()
+    shown['Default estimate (%)'] = shown.default_probability * 100
+    st.dataframe(shown[['saved_at', 'source', 'account', 'Default estimate (%)', 'review_priority']],
+                 hide_index=True, width='stretch', column_config={
+                     'Default estimate (%)': st.column_config.NumberColumn(format='%.1f')})
+    ids = visible.account.drop_duplicates().tolist()
+    chosen = st.multiselect('Compare accounts', ids, max_selections=5)
+    if chosen:
+        comparison = visible[visible.account.isin(chosen)].copy()
+        comparison['saved_at'] = pd.to_datetime(comparison.saved_at)
+        st.line_chart(comparison, x='saved_at', y='default_probability', color='account')
+        st.caption('Changes show different saved estimates; they do not prove that an account improved or worsened.')
+    st.download_button('Download session history', history.to_csv(index=False),
+                       'prediction_history.csv', 'text/csv')
+    if st.button('Clear session history'):
+        del st.session_state['prediction_history']
+        st.rerun()
+
+
+def assistant_answer(question):
+    """Return reviewed, limited guidance without an external AI service."""
+    words = question.lower()
+    if any(term in words for term in ('why', 'risk', 'reason', 'prediction', 'shap')):
+        result = st.session_state.get('last_result')
+        if result:
+            points = '; '.join(f'{label} ({"raised" if impact > 0 else "lowered"} estimate by {abs(impact):.1%})'
+                               for label, impact in result['reasons'])
+            return (f'The last reviewed account had a {result["probability"]:.1%} estimated next-month default probability and {result["priority"].lower()}. Three model factors to check: {points}. SHAP shows how inputs moved this model’s estimate from its average; it does not prove a cause or provide an official lending reason.')
+        return ('Review one account first, then ask this question again. Its Points to check show which recorded inputs raised or lowered the model estimate. These are model attributions, not causes or automatic lending reasons.')
+    if any(term in words for term in ('improv', 'readiness', 'payment', 'credit score', 'help')):
+        return ('General steps: pay bills on time, keep balances manageable relative to available credit, and check credit reports for errors. This app estimates next-month default risk; it does not calculate an official credit score or guarantee that these steps change this estimate. Source: https://www.consumerfinance.gov/consumer-tools/credit-reports-and-scores/how-to-rebuild-your-credit/')
+    if any(term in words for term in ('threshold', 'flag', 'priority', 'cost')):
+        return ('The saved review cutoff balances false alarms against missed defaults using hypothetical costs. A flag only tells an officer which record to inspect; it is not an approval or rejection decision. Open Review policy to see the tradeoff.')
+    return ('I can explain a risk estimate, review priority, or general financial readiness. Choose one of the example questions below. I cannot access customer records or make lending decisions.')
+
+
+def show_assistant():
+    """A guided chat over approved explanations, without sending account data away."""
+    st.title('Financial guidance assistant')
+    st.caption('Guided answers for this demo. The last reviewed account can be summarized in this browser session; no external AI service is connected.')
+    examples = ['Why might an account be high risk?', 'How can someone improve financial readiness?',
+                'What does priority review mean?']
+    if 'assistant_messages' not in st.session_state:
+        st.session_state.assistant_messages = []
+    for message in st.session_state.assistant_messages:
+        st.chat_message(message['role']).write(message['content'])
+    chosen = st.selectbox('Example question', [''] + examples)
+    asked = st.button('Ask this question', disabled=not chosen)
+    question = st.chat_input('Ask about risk estimates or general financial readiness')
+    if question is None and asked:
+        question = chosen
+    if question:
+        st.session_state.assistant_messages.append({'role': 'user', 'content': question})
+        answer = assistant_answer(question)
+        st.session_state.assistant_messages.append({'role': 'assistant', 'content': answer})
+        st.chat_message('user').write(question)
+        st.chat_message('assistant').write(answer)
+
+
 def show_simulator():
     """Recalculate validation errors and costs under changed assumptions."""
     st.title('Review policy')
     st.caption('Explore how assumed error costs change the review cutoff on historical evaluation records.')
     false_positive_cost = st.slider('Cost of a false alarm', 1000, 100000, cost_fp, 1000)
+    st.caption('False-alarm cost range: 1,000 to 100,000 assumed cost units.')
     false_negative_cost = st.slider('Cost of a missed default', 1000, 200000, cost_fn, 1000)
     table = threshold_table(labels, probabilities, false_positive_cost, false_negative_cost)
     optimal = best_threshold(table)
@@ -317,18 +466,22 @@ def show_policy_details(cost_fp, cost_fn, theoretical):
 def show_cost_chart(table, optimal, chosen, theoretical):
     """Mark the measured, selected, and theoretical review cutoffs."""
     figure, axis = plt.subplots(figsize=(7, 3))
-    axis.plot(table['threshold'], table['total_cost'], label='Assumed validation cost')
+    axis.plot(table['threshold'], table['total_cost'] / 1_000_000,
+              label='Assumed validation cost')
     axis.axvline(optimal, color='green', linestyle='--', label=f'Lowest cost: {optimal:.0%}')
     axis.axvline(chosen, color='orange', linestyle=':', label=f'Current: {chosen:.0%}')
     axis.axvline(theoretical, color='slateblue', linestyle='-.', label=f'Break-even: {theoretical:.0%}')
-    axis.set(xlabel='Review threshold', ylabel='Assumed cost units')
-    axis.legend(); figure.tight_layout()
-    st.pyplot(figure); plt.close(figure)
+    axis.set(xlabel='Review threshold', ylabel='Assumed cost (million units)')
+    axis.legend()
+    figure.tight_layout()
+    st.pyplot(figure, width='stretch')
+    plt.close(figure)
 
 
 st.sidebar.caption('CREDIT OPERATIONS')
 st.sidebar.title('Review workspace')
-page = st.sidebar.radio('Workspace', ['Overview', 'Review one account', 'Review a file', 'Review policy'], key='page')
+page = st.sidebar.radio('Workspace', ['Overview', 'Review one account', 'Review a file',
+                                      'Prediction history', 'Financial assistant', 'Review policy'], key='page')
 with st.sidebar.expander('Review settings'):
     low = st.slider('Routine review cutoff', 0.0, float(threshold),
                     float(round(threshold / 2, 2)), 0.01)
@@ -340,6 +493,10 @@ elif page == 'Review one account':
     show_single(low)
 elif page == 'Review a file':
     show_batch(low)
+elif page == 'Prediction history':
+    show_prediction_history()
+elif page == 'Financial assistant':
+    show_assistant()
 else:
     show_simulator()
 st.divider()

@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import joblib
+import shap
 
 from src.cost import score_batch
 from src.data_prep import MODEL_COLUMNS, load_data, read_customer_csv, split_data
@@ -49,6 +50,19 @@ def test_one_row_upload_uses_saved_model():
     assert len(scored) == 1
     assert 0 <= scored['default_probability'].iloc[0] <= 1
     assert scored['review_priority'].iloc[0] in ('Routine review', 'Manual review', 'Priority review')
+
+
+def test_shap_explanation_reconstructs_saved_model_probability():
+    """Individual explanations must belong to the actual saved predictor."""
+    bundle = joblib.load(MODEL_FILE)
+    model = bundle['model']
+    customer = load_data().head(1)[MODEL_COLUMNS]
+    engineered = add_features(customer)
+    scaled = model.named_steps['scaler'].transform(engineered)
+    explainer = shap.TreeExplainer(model.named_steps['classifier'])
+    contributions = explainer.shap_values(scaled)[0, :, 1]
+    reconstructed = explainer.expected_value[1] + contributions.sum()
+    assert reconstructed == pytest.approx(model.predict_proba(customer)[0, 1], abs=1e-8)
 
 
 def test_batch_download_columns_match_scored_rows():

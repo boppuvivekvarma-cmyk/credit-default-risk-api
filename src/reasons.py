@@ -1,4 +1,4 @@
-"""Approximate, readable reasons from the separate logistic explainer."""
+"""Readable SHAP contributions from the saved Random Forest."""
 import pandas as pd
 
 from src.features import FEATURE_COLUMNS, add_features
@@ -17,6 +17,9 @@ def feature_label(name, value):
     if name == 'LIMIT_BAL':
         return f'Recorded credit limit was {value:,.0f}'
     month = name.split('T')[-1] if name.startswith(('BILL_AMT', 'PAY_AMT')) else name.split('_')[-1]
+    if name.startswith('PAY_'):
+        status = f'{int(value)} months delayed' if value > 0 else 'current or no delay'
+        return f'Month {month} repayment was {status}'
     kind = 'repayment status' if name.startswith('PAY_') else 'bill' if name.startswith('BILL_') else 'payment'
     return f'Month {month} {kind} was {value:,.0f}'
 
@@ -30,20 +33,19 @@ def reason_group(name):
     return 'payment amount'
 
 
-def explain_customer(explainer, customer):
-    """Return up to three positive linear contributions, not RF causes."""
+def explain_customer(model, customer, explainer):
+    """Return three distinct model contributions for one account."""
     raw = pd.DataFrame([customer])
-    engineered = add_features(raw).iloc[0]
-    scaled = explainer.named_steps['scaler'].transform(add_features(raw))[0]
-    weights = explainer.named_steps['classifier'].coef_[0]
-    contributions = list(zip(FEATURE_COLUMNS, scaled * weights))
-    positive = sorted((item for item in contributions if item[1] > 0),
-                      key=lambda item: item[1], reverse=True)
+    engineered = add_features(raw)
+    scaled = model.named_steps['scaler'].transform(engineered)
+    contributions = explainer.shap_values(scaled)[0, :, 1]
+    ranked = sorted(zip(FEATURE_COLUMNS, contributions),
+                    key=lambda item: abs(item[1]), reverse=True)
     reasons, used_groups = [], set()
-    for name, _ in positive:
+    for name, impact in ranked:
         group = reason_group(name)
         if group not in used_groups:
-            reasons.append(feature_label(name, engineered[name]))
+            reasons.append((feature_label(name, engineered.iloc[0][name]), float(impact)))
             used_groups.add(group)
         if len(reasons) == 3:
             break

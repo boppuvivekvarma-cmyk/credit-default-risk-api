@@ -56,7 +56,7 @@ These savings are **estimates under the assumed matrix**, not measured financial
 
 The selected model's validation Brier score was **0.1341** and test Brier score **0.1352**. The ten-group [calibration plot](calibration.png) is a diagnostic; it does not prove perfect calibration or validity for another bank. No calibration transformation was added.
 
-The app predicts with the saved Random Forest. Its plain-language points to check come from a **separate Logistic Regression** trained on the same training partition. They are approximate associations, **not the Random Forest's exact reasons** and not causes. Using Logistic Regression as the final predictor would have raised minimum *validation* cost by about **6.0%** under the assumed costs; this was not a test-set selection decision.
+The app predicts with the saved Random Forest. Its plain-language points to check use [SHAP TreeExplainer](https://shap.readthedocs.io/en/latest/generated/shap.TreeExplainer.html) on that same model. For a checked account, the SHAP baseline plus the feature contributions matched the saved probability in a local verification. The points are model attributions, **not causes or a bank's official lending reasons**. Using Logistic Regression as the final predictor would have raised minimum *validation* cost by about **6.0%** under the assumed costs; this was not a test-set selection decision.
 
 ## Scope and viva limits
 

@@ -228,8 +228,7 @@ def main():
     print(f'\nSelected {selected}: {reason}')
     test_probabilities = fitted[selected].predict_proba(test[MODEL_COLUMNS])[:, 1]
     final_test = test_summary(test['default'], test_probabilities, threshold)
-    artifact = {'model': fitted[selected], 'explainer': fitted['Logistic Regression'],
-                'model_name': selected, 'feature_columns': FEATURE_COLUMNS,
+    artifact = {'model': fitted[selected], 'model_name': selected, 'feature_columns': FEATURE_COLUMNS,
                 'input_columns': MODEL_COLUMNS, 'threshold': threshold, 'validation_labels': labels,
                 'validation_probabilities': probabilities[selected], 'comparison': comparison,
                 'test': final_test, 'rows': len(data), 'default_rate': data['default'].mean(),
