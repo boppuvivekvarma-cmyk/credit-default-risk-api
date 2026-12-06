@@ -1,15 +1,19 @@
 """Four-page decision-support demonstration for a bank credit officer."""
+from pathlib import Path
+
 import joblib
 import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
-from src.cost import best_threshold, counts, expected_loss, threshold_table, zone
-from src.data_prep import MODEL_COLUMNS, clean_data
+from src.cost import best_threshold, counts, expected_loss, score_batch, threshold_table, zone
+from src.data_prep import MODEL_COLUMNS, read_customer_csv
 from src.reasons import explain_customer
 from src.settings import COST_FALSE_NEGATIVE, COST_FALSE_POSITIVE, MODEL_FILE
 
 st.set_page_config(page_title='Credit Risk Review', layout='wide')
+style = (Path(__file__).parent / '.streamlit' / 'style.css').read_text(encoding='utf-8')
+st.markdown(f'<style>{style}</style>', unsafe_allow_html=True)
 if not MODEL_FILE.is_file():
     st.error('Trained model is missing. Run: python -m src.train')
     st.stop()
@@ -23,30 +27,24 @@ def score(frame):
     return model.predict_proba(frame[MODEL_COLUMNS])[:, 1]
 
 
-def show_overview(low_threshold):
+def show_overview():
     """Offer the officer a clear path into the three review tasks."""
-    st.title('Credit review workspace')
-    st.write('Review one account, assess a prepared file, or explore the review policy.')
-    st.info('This is a training demonstration using historical Taiwan credit-card data. Use anonymized records only.')
-    st.subheader('Start a review')
-    single, batch, policy = st.columns(3)
-    with single:
-        st.markdown('**Review one account**')
-        st.write('Enter six months of account history when a prepared file is unavailable.')
-        st.button('Open account review', on_click=go_to, args=('Review one account',))
+    st.caption('CREDIT OPERATIONS  /  EDUCATIONAL DEMONSTRATION')
+    st.title('Account risk review')
+    st.write('Start with an anonymized account export. The review priority helps direct attention; it does not decide credit eligibility.')
+    st.subheader('Choose your task')
+    batch, single = st.columns(2)
     with batch:
-        st.markdown('**Review a file**')
-        st.write('Upload an anonymized CSV and download the ranked results.')
-        st.button('Open file review', on_click=go_to, args=('Review a file',))
-    with policy:
-        st.markdown('**Check the review rule**')
-        st.write('See how assumed error costs change the review threshold.')
-        st.button('Open cost review', on_click=go_to, args=('Review policy',))
-    workloads = pd.Series(zone(probabilities, low_threshold, threshold)).value_counts()
-    st.subheader('Illustrative review workload')
-    st.caption('Historical evaluation records only. These counts are not a live bank queue.')
-    st.dataframe(workloads.rename_axis('Provisional zone').reset_index(name='Records'),
-                 hide_index=True, width='stretch')
+        with st.container(border=True):
+            st.markdown('#### Review a file')
+            st.write('Upload several accounts, filter the priority queue, and download the scored file.')
+            st.button('Review a file', type='primary', on_click=go_to, args=('Review a file',))
+    with single:
+        with st.container(border=True):
+            st.markdown('#### Review one account')
+            st.write('Upload one account row or enter its six-month history manually.')
+            st.button('Review one account', on_click=go_to, args=('Review one account',))
+    st.caption('No bank database is connected. Uploaded rows are processed in memory and are not retained by this app.')
 
 
 def go_to(page):
@@ -93,7 +91,7 @@ def show_manual_entry(low_threshold):
     """Collect a manual account record and show its result."""
     with st.form('customer'):
         customer = customer_inputs()
-        submitted = st.form_submit_button('Check default risk')
+        submitted = st.form_submit_button('Calculate review estimate')
     if not submitted:
         return
     if any(value is None for value in customer.values()):
@@ -112,12 +110,9 @@ def download_template():
 def read_upload(upload):
     """Check an uploaded file before it reaches the scoring pipeline."""
     try:
-        data = clean_data(pd.read_csv(upload), require_target=False)
+        data = read_customer_csv(upload)
     except (ValueError, pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as error:
         st.error(f'CSV could not be scored: {error}')
-        return None
-    if data.empty:
-        st.error('The uploaded CSV has no account rows.')
         return None
     return data
 
@@ -125,23 +120,38 @@ def read_upload(upload):
 def show_customer_result(customer, low_threshold):
     """Display one prediction with human-review and explanation caveats."""
     probability = float(score(pd.DataFrame([customer]))[0])
-    decision = zone([probability], low_threshold, threshold)[0]
-    st.subheader('Review result')
-    a, b = st.columns(2)
-    a.metric('Next-month default probability', f'{probability:.1%}')
-    b.metric('Provisional decision', decision)
-    st.caption('A credit officer makes the final lending decision.')
-    st.write(f'Estimated loss if approved: **{expected_loss(probability, customer["LIMIT_BAL"]):,.0f} TWD** (simplified).')
-    st.write(f'Assumed cost if approved: {probability * COST_FALSE_NEGATIVE:,.0f} units; '
-             f'if rejected: {(1 - probability) * COST_FALSE_POSITIVE:,.0f} units.')
-    st.subheader('Account details to review')
-    st.caption('These are approximate associations from a separate explanation analysis.')
+    priority = zone([probability], low_threshold, threshold)[0]
+    st.subheader('Review summary')
+    with st.container(border=True):
+        a, b, c = st.columns(3)
+        a.metric('Review priority', priority)
+        b.metric('Next-month default estimate', f'{probability:.1%}')
+        c.metric('Estimated exposure loss', f'{expected_loss(probability, customer["LIMIT_BAL"]):,.0f} TWD')
+    st.caption('This is a risk estimate from historical data. An officer makes the lending decision.')
+    show_history(customer)
+    st.subheader('Points to check')
+    st.caption('Approximate associations from a separate explanation analysis; they are not causes.')
     reasons = explain_customer(saved['explainer'], customer)
     for reason in reasons:
         st.write('•', reason)
     if not reasons:
         st.write('No specific account detail stood out in the explanation analysis.')
-    st.caption('These observations do not establish the cause of a missed payment.')
+    with st.expander('Assumed cost calculation'):
+        st.write(f'If a default is missed: {probability * COST_FALSE_NEGATIVE:,.0f} cost units. '
+                 f'If a non-default is flagged: {(1 - probability) * COST_FALSE_POSITIVE:,.0f} cost units.')
+        st.caption('Illustrative costs only; they are not bank charges or a decision rule for this individual.')
+
+
+def show_history(customer):
+    """Let the officer verify the six recorded months behind a score."""
+    rows = []
+    for month in range(1, 7):
+        rows.append({'Month': f'{month} (most recent)' if month == 1 else str(month),
+                     'Repayment code': int(customer[f'PAY_{month}']),
+                     'Bill (TWD)': float(customer[f'BILL_AMT{month}']),
+                     'Paid (TWD)': float(customer[f'PAY_AMT{month}'])})
+    with st.expander('Verify six-month account history'):
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width='stretch')
 
 
 def show_batch(low_threshold):
@@ -161,28 +171,35 @@ def show_batch(low_threshold):
 
 def display_batch_results(data, low_threshold):
     """Show scored rows, expected loss, workload, and CSV download."""
-    data.insert(0, 'CSV row', range(2, len(data) + 2))
-    data['default_probability'] = score(data)
-    data['review_zone'] = zone(data['default_probability'], low_threshold, threshold)
-    data['expected_loss'] = expected_loss(data['default_probability'], data['LIMIT_BAL'])
-    a, b = st.columns(2)
+    data = score_batch(model, data, low_threshold, threshold)
+    a, b, c = st.columns(3)
     a.metric('Accounts in file', f'{len(data):,}')
-    b.metric('Estimated total loss (TWD)', f"{data['expected_loss'].sum():,.0f}")
+    b.metric('Priority reviews', f"{(data['review_priority'] == 'Priority review').sum():,}")
+    c.metric('Estimated total loss', f"{data['expected_loss'].sum():,.0f} TWD")
     st.subheader('Review queue')
-    group = st.selectbox('Show accounts', ['All', 'Manual Review', 'Reject', 'Approve'])
-    visible = data if group == 'All' else data[data['review_zone'] == group]
+    group = st.selectbox('Review priority', ['All', 'Priority review', 'Manual review', 'Routine review'])
+    visible = data if group == 'All' else data[data['review_priority'] == group]
+    search = st.text_input('Find CSV row or account ID', placeholder='Optional')
+    if search:
+        row_match = visible['CSV row'].astype(str).str.contains(search, regex=False)
+        id_match = visible['ID'].astype(str).str.contains(search, regex=False) if 'ID' in visible else False
+        visible = visible[row_match | id_match]
+    visible = visible.copy()
+    visible['Default estimate (%)'] = visible['default_probability'] * 100
     st.caption(f'{len(visible):,} accounts shown, ordered by estimated loss. The full scored file is available below.')
     columns = ['CSV row'] + (['ID'] if 'ID' in data else [])
-    columns += ['default_probability', 'review_zone', 'expected_loss']
+    columns += ['review_priority', 'Default estimate (%)', 'expected_loss']
     st.dataframe(visible.sort_values('expected_loss', ascending=False)[columns],
-                 hide_index=True, width='stretch')
+                 hide_index=True, width='stretch', column_config={
+                     'Default estimate (%)': st.column_config.NumberColumn(format='%.1f'),
+                     'expected_loss': st.column_config.NumberColumn('Estimated loss (TWD)', format='%.0f')})
     st.download_button('Download scored CSV', data.to_csv(index=False), 'scored_customers.csv', 'text/csv')
 
 
 def show_simulator():
     """Recalculate validation errors and costs under changed assumptions."""
     st.title('Review policy')
-    st.caption('Move the sliders to see measured tradeoffs on the saved validation set. Amounts are assumed cost units.')
+    st.caption('Explore how assumed error costs change the review cutoff on historical evaluation records.')
     false_positive_cost = st.slider('Cost of a false alarm', 1000, 100000, COST_FALSE_POSITIVE, 1000)
     false_negative_cost = st.slider('Cost of a missed default', 1000, 200000, COST_FALSE_NEGATIVE, 1000)
     table = threshold_table(labels, probabilities, false_positive_cost, false_negative_cost)
@@ -194,10 +211,14 @@ def show_simulator():
     a.metric('Assumed total cost', f'{cost:,.0f}')
     b.metric('Missed defaults', measured['false_negative'])
     c.metric('False alarms', measured['false_positive'])
-    st.write(f'Validation approval rate: **{(probabilities < chosen).mean():.1%}** · '
-             f'Lowest-cost threshold under these assumptions: **{optimal:.0%}**')
+    defaults = measured['true_positive'] + measured['false_negative']
+    non_defaults = measured['true_negative'] + measured['false_positive']
+    st.write(f'Defaults flagged: **{measured["true_positive"] / defaults:.1%}** · '
+             f'Non-defaults flagged: **{measured["false_positive"] / non_defaults:.1%}** · '
+             f'Records below cutoff: **{(probabilities < chosen).mean():.1%}**')
+    st.write(f'Lowest-cost cutoff under these assumptions: **{optimal:.0%}**')
     show_cost_chart(table, optimal, chosen)
-    st.caption('Cost matrix: TN=0, TP=0, FP=the false-alarm slider, FN=the missed-default slider.')
+    st.caption('A false alarm flags a non-default; a missed default leaves a default unflagged. Correct flags have zero assumed cost here.')
 
 
 def show_cost_chart(table, optimal, chosen):
@@ -211,11 +232,16 @@ def show_cost_chart(table, optimal, chosen):
     st.pyplot(figure); plt.close(figure)
 
 
-page = st.sidebar.radio('Page', ['Overview', 'Review one account', 'Review a file', 'Review policy'], key='page')
-low = st.sidebar.slider('Low threshold for provisional approval', 0.0, float(threshold),
-                        float(round(threshold / 2, 2)), 0.01)
+st.sidebar.caption('CREDIT OPERATIONS')
+st.sidebar.title('Review workspace')
+page = st.sidebar.radio('Workspace', ['Overview', 'Review one account', 'Review a file', 'Review policy'], key='page')
+with st.sidebar.expander('Review settings'):
+    low = st.slider('Routine review cutoff', 0.0, float(threshold),
+                    float(round(threshold / 2, 2)), 0.01)
+    st.caption('This changes the routine/manual split only. It does not change the saved model or lending decisions.')
+st.sidebar.caption('Educational demonstration · CSV uploads only')
 if page == 'Overview':
-    show_overview(low)
+    show_overview()
 elif page == 'Review one account':
     show_single(low)
 elif page == 'Review a file':
@@ -223,4 +249,5 @@ elif page == 'Review a file':
 else:
     show_simulator()
 st.divider()
-st.caption('Decision-support tool. Costs are assumptions. Final lending decisions require human approval.')
+st.caption(f'Historical-data decision support · Saved assumptions: false alarm {COST_FALSE_POSITIVE:,}, '
+           f'missed default {COST_FALSE_NEGATIVE:,} cost units · Every lending decision requires human review.')

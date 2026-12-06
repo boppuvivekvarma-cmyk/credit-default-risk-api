@@ -2,6 +2,7 @@
 import numpy as np
 import pandas as pd
 
+from src.data_prep import MODEL_COLUMNS
 from src.settings import COST_FALSE_NEGATIVE, COST_FALSE_POSITIVE, LOSS_GIVEN_DEFAULT
 
 
@@ -53,10 +54,20 @@ def expected_loss(probability, credit_limit, lgd=LOSS_GIVEN_DEFAULT):
 
 
 def zone(probability, low_threshold, high_threshold):
-    """Assign a provisional approve, review, or reject zone."""
+    """Assign review priority without making a lending decision."""
     values = np.asarray(probability)
-    return np.where(values < low_threshold, 'Approve',
-                    np.where(values < high_threshold, 'Manual Review', 'Reject'))
+    return np.where(values < low_threshold, 'Routine review',
+                    np.where(values < high_threshold, 'Manual review', 'Priority review'))
+
+
+def score_batch(model, data, low_threshold, high_threshold):
+    """Score uploaded rows and retain their source CSV row numbers."""
+    result = data.copy()
+    result.insert(0, 'CSV row', range(2, len(result) + 2))
+    result['default_probability'] = model.predict_proba(result[MODEL_COLUMNS])[:, 1]
+    result['review_priority'] = zone(result['default_probability'], low_threshold, high_threshold)
+    result['expected_loss'] = expected_loss(result['default_probability'], result['LIMIT_BAL'])
+    return result
 
 
 def sensitivity_table(labels, probabilities, cost_fp=COST_FALSE_POSITIVE):

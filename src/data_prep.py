@@ -44,6 +44,14 @@ def clean_data(frame, require_target=True):
     return data
 
 
+def read_customer_csv(upload):
+    """Read a customer CSV and reject files without account rows."""
+    data = clean_data(pd.read_csv(upload), require_target=False)
+    if data.empty:
+        raise ValueError('The uploaded CSV has no account rows.')
+    return data
+
+
 def load_data(path=DATA_FILE):
     """Read the converted UCI CSV or explain where to obtain it."""
     if not path.is_file():

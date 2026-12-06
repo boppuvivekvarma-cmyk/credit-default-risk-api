@@ -1,11 +1,15 @@
 """Compare three classifiers, then save one cost-sensitive model."""
 import joblib
+import matplotlib
+matplotlib.use('Agg')  # Report plots are files; Windows must not open a Tk window.
 import matplotlib.pyplot as plt
 import pandas as pd
+from sklearn.calibration import calibration_curve
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import (accuracy_score, average_precision_score, f1_score, precision_score,
-                             recall_score, roc_auc_score, roc_curve)
+from sklearn.metrics import (accuracy_score, average_precision_score, brier_score_loss,
+                             f1_score, precision_recall_curve, precision_score, recall_score,
+                             roc_auc_score, roc_curve)
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 from sklearn.tree import DecisionTreeClassifier
@@ -37,6 +41,8 @@ def metric_row(name, labels, probabilities):
     """Measure one model or baseline at the standard 0.50 rule."""
     predictions = probabilities >= .5
     return {'model': name, 'roc_auc': roc_auc_score(labels, probabilities),
+            'pr_auc': average_precision_score(labels, probabilities),
+            'brier': brier_score_loss(labels, probabilities),
             'accuracy': accuracy_score(labels, predictions),
             'precision': precision_score(labels, predictions, zero_division=0),
             'recall': recall_score(labels, predictions, zero_division=0),
@@ -79,6 +85,46 @@ def save_roc_plot(labels, probabilities):
     plt.savefig(REPORT_DIR / 'roc_curves.png', dpi=140); plt.close()
 
 
+def save_pr_plot(labels, probabilities):
+    """Save validation precision–recall curves and the prevalence baseline."""
+    plt.figure(figsize=(7, 5))
+    for name, values in probabilities.items():
+        precision, recall, _ = precision_recall_curve(labels, values)
+        plt.plot(recall, precision, label=f'{name} (AP {average_precision_score(labels, values):.3f})')
+    plt.axhline(pd.Series(labels).mean(), linestyle='--', color='gray', label='Default prevalence')
+    plt.xlabel('Default recall'); plt.ylabel('Precision')
+    plt.title('Validation precision–recall curves'); plt.legend(); plt.tight_layout()
+    plt.savefig(REPORT_DIR / 'precision_recall_curves.png', dpi=140); plt.close()
+
+
+def save_calibration_report(labels, probabilities):
+    """Report whether selected validation probabilities match observed rates."""
+    observed, predicted = calibration_curve(labels, probabilities, n_bins=10, strategy='quantile')
+    table = pd.DataFrame({'mean_predicted': predicted, 'observed_default_rate': observed})
+    table.to_csv(REPORT_DIR / 'calibration.csv', index=False)
+    plt.figure(figsize=(5, 5)); plt.plot([0, 1], [0, 1], '--', color='gray', label='Perfect calibration')
+    plt.plot(predicted, observed, 'o-', label='Selected model')
+    plt.xlabel('Mean predicted probability'); plt.ylabel('Observed default rate')
+    plt.title('Validation calibration'); plt.legend(); plt.tight_layout()
+    plt.savefig(REPORT_DIR / 'calibration.png', dpi=140); plt.close()
+    return brier_score_loss(labels, probabilities)
+
+
+def save_cost_ranking(labels, probabilities):
+    """Compare candidate models at each model's cheapest validation cutoff."""
+    rows = []
+    for name, values in probabilities.items():
+        table = threshold_table(labels, values)
+        threshold = best_threshold(table)
+        result = counts(labels, values, threshold)
+        rows.append({'model': name, 'best_threshold': threshold,
+                     'false_alarms': result['false_positive'], 'missed_defaults': result['false_negative'],
+                     'minimum_validation_cost': int(table['total_cost'].min())})
+    ranking = pd.DataFrame(rows).sort_values('minimum_validation_cost')
+    ranking.to_csv(REPORT_DIR / 'model_cost_comparison.csv', index=False)
+    print('\nValidation cost ranking:\n', ranking.to_string(index=False))
+
+
 def save_cost_plots(table, sensitivity, selected_threshold):
     """Plot validation errors, cost, and cost-ratio sensitivity."""
     for columns, title, filename in [
@@ -99,6 +145,7 @@ def test_summary(labels, probabilities, threshold):
     result['threshold'] = threshold
     result['roc_auc'] = roc_auc_score(labels, probabilities)
     result['pr_auc'] = average_precision_score(labels, probabilities)
+    result['brier'] = brier_score_loss(labels, probabilities)
     result['accuracy'] = accuracy_score(labels, probabilities >= threshold)
     result['precision'] = precision_score(labels, probabilities >= threshold, zero_division=0)
     result['recall'] = recall_score(labels, probabilities >= threshold, zero_division=0)
@@ -117,11 +164,21 @@ def save_validation_reports(comparison, labels, probabilities, selected):
     comparison.to_csv(REPORT_DIR / 'model_comparison.csv', index=False)
     print('\nValidation comparison at threshold 0.50:\n', comparison.to_string(index=False))
     table = threshold_table(labels, probabilities[selected])
+    save_cost_ranking(labels, probabilities)
     table.to_csv(REPORT_DIR / 'threshold_table.csv', index=False)
     threshold = best_threshold(table)
+    theoretical = COST_FALSE_POSITIVE / (COST_FALSE_POSITIVE + COST_FALSE_NEGATIVE)
+    pd.DataFrame([{'theoretical_cutoff': theoretical, 'validation_minimum': threshold,
+                   'assumed_false_alarm_cost': COST_FALSE_POSITIVE,
+                   'assumed_missed_default_cost': COST_FALSE_NEGATIVE}]).to_csv(
+                       REPORT_DIR / 'threshold_summary.csv', index=False)
+    print(f'Theoretical break-even cutoff: {theoretical:.4f}; validation minimum: {threshold:.2f}')
     sensitivity = sensitivity_table(labels, probabilities[selected])
     sensitivity.to_csv(REPORT_DIR / 'cost_sensitivity.csv', index=False)
-    save_roc_plot(labels, probabilities); save_cost_plots(table, sensitivity, threshold)
+    save_roc_plot(labels, probabilities); save_pr_plot(labels, probabilities)
+    brier = save_calibration_report(labels, probabilities[selected])
+    print(f'Selected-model validation Brier score: {brier:.4f} (lower is better)')
+    save_cost_plots(table, sensitivity, threshold)
     return threshold, sensitivity
 
 

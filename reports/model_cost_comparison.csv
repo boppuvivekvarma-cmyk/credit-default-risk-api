@@ -1,0 +1,4 @@
+model,best_threshold,false_alarms,missed_defaults,minimum_validation_cost
+Random Forest,0.15,1827,286,32570000
+Logistic Regression,0.15,1629,365,34540000
+Decision Tree,0.16,2178,259,34730000

@@ -22,5 +22,5 @@ def test_extreme_thresholds():
 def test_expected_loss_and_zones():
     assert expected_loss(.2, 100_000) == 12_000
     assert list(zone(np.array([.01, .1, .4]), .05, .15)) == [
-        'Approve', 'Manual Review', 'Reject']
+        'Routine review', 'Manual review', 'Priority review']
 

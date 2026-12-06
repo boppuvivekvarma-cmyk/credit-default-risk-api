@@ -1,0 +1,12 @@
+/* Restrained operations styling. Figures and decisions remain native Streamlit widgets. */
+[data-testid="stAppViewContainer"] { background: #f8f9f7; }
+[data-testid="stSidebar"] { background: #eff2ef; border-right: 1px solid #d9e0db; }
+[data-testid="stSidebar"] h1 { font-size: 1.25rem; letter-spacing: -0.02em; }
+.block-container { max-width: 1120px; padding-top: 2.5rem; padding-bottom: 3rem; }
+h1 { color: #173e35; font-size: 2.25rem; font-weight: 650; letter-spacing: -0.035em; }
+h3 { color: #173e35; font-size: 1.2rem; letter-spacing: -0.015em; }
+[data-testid="stMetric"] { border-top: 1px solid #d5ded8; padding-top: 0.9rem; }
+[data-testid="stMetricLabel"] { color: #52655d; }
+div.stButton > button, div.stDownloadButton > button { border-radius: 5px; font-weight: 600; }
+[data-testid="stFileUploader"] { border-radius: 5px; }
+hr { border-color: #d5ded8; }

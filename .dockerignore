@@ -4,6 +4,7 @@
 !app.py
 !.streamlit
 !.streamlit/config.toml
+!.streamlit/style.css
 !src
 !src/**
 !models

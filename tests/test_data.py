@@ -1,9 +1,13 @@
 """Protect the feature schema and leak-free data split."""
+from io import StringIO
+
 import numpy as np
+import pandas as pd
 import pytest
 import joblib
 
-from src.data_prep import MODEL_COLUMNS, clean_data, load_data, split_data
+from src.cost import score_batch
+from src.data_prep import MODEL_COLUMNS, load_data, read_customer_csv, split_data
 from src.features import FEATURE_COLUMNS, add_features
 from src.settings import MODEL_FILE
 
@@ -32,4 +36,27 @@ def test_splits_do_not_overlap():
 def test_invalid_batch_is_rejected():
     sample = load_data().head(1).drop(columns=['BILL_AMT6'])
     with pytest.raises(ValueError, match='BILL_AMT6'):
-        clean_data(sample, require_target=False)
+        read_customer_csv(StringIO(sample.to_csv(index=False)))
+
+
+def test_one_row_upload_uses_saved_model():
+    """Check that a CSV row produces a real probability and a review priority."""
+    sample = load_data().head(1).drop(columns=['default'])
+    uploaded = read_customer_csv(StringIO(sample.to_csv(index=False)))
+    bundle = joblib.load(MODEL_FILE)
+    scored = score_batch(bundle['model'], uploaded, .07, bundle['threshold'])
+    assert len(scored) == 1
+    assert 0 <= scored['default_probability'].iloc[0] <= 1
+    assert scored['review_priority'].iloc[0] in ('Routine review', 'Manual review', 'Priority review')
+
+
+def test_batch_download_columns_match_scored_rows():
+    """Check the exported CSV retains each input row and its real score."""
+    sample = load_data().head(2).drop(columns=['default'])
+    uploaded = read_customer_csv(StringIO(sample.to_csv(index=False)))
+    bundle = joblib.load(MODEL_FILE)
+    scored = score_batch(bundle['model'], uploaded, .07, bundle['threshold'])
+    downloaded = pd.read_csv(StringIO(scored.to_csv(index=False)))
+    assert downloaded['CSV row'].tolist() == [2, 3]
+    assert downloaded['ID'].tolist() == sample['ID'].tolist()
+    assert {'default_probability', 'review_priority', 'expected_loss'} <= set(downloaded)
