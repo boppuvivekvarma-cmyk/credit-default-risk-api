@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 
 from src.data_prep import MODEL_COLUMNS
-from src.settings import COST_FALSE_NEGATIVE, COST_FALSE_POSITIVE, LOSS_GIVEN_DEFAULT
+from src.settings import COST_FALSE_NEGATIVE, COST_FALSE_POSITIVE, LOSS_GIVEN_DEFAULT, SEED
 
 
 def counts(labels, probabilities, threshold):
@@ -79,3 +79,28 @@ def sensitivity_table(labels, probabilities, cost_fp=COST_FALSE_POSITIVE):
         rows.append({'FN_to_FP_ratio': ratio, 'best_threshold': threshold,
                      'validation_cost': int(table['total_cost'].min())})
     return pd.DataFrame(rows)
+
+
+def bootstrap_thresholds(labels, probabilities, rounds=200):
+    """Resample validation rows to measure variation in the best cutoff."""
+    rng = np.random.default_rng(SEED)
+    labels = np.asarray(labels)
+    probabilities = np.asarray(probabilities)
+    best = []
+    for _ in range(rounds):
+        pick = rng.integers(0, len(labels), len(labels))
+        table = threshold_table(labels[pick], probabilities[pick])
+        best.append(best_threshold(table))
+    return np.percentile(best, [5, 50, 95])
+
+
+def low_cutoff_for_capacity(probabilities, high_threshold, capacity):
+    """Raise the routine cutoff until manual reviews fit the limit."""
+    values = np.asarray(probabilities)
+    low = 0.0
+    while low < high_threshold:
+        manual = np.sum((values >= low) & (values < high_threshold))
+        if manual <= capacity:
+            return low
+        low = round(low + 0.01, 2)
+    return high_threshold

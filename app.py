@@ -6,11 +6,11 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
-from src.cost import (best_threshold, counts, expected_loss, score_batch,
-                      sensitivity_table, threshold_table, zone)
+from src.cost import (best_threshold, counts, expected_loss, low_cutoff_for_capacity,
+                      score_batch, sensitivity_table, threshold_table, zone)
 from src.data_prep import MODEL_COLUMNS, read_customer_csv
 from src.reasons import explain_customer
-from src.settings import COST_FALSE_NEGATIVE, COST_FALSE_POSITIVE, MODEL_FILE
+from src.settings import MODEL_FILE
 
 st.set_page_config(page_title='Credit Risk Review', layout='wide')
 style = (Path(__file__).parent / '.streamlit' / 'style.css').read_text(encoding='utf-8')
@@ -21,11 +21,29 @@ if not MODEL_FILE.is_file():
 saved = joblib.load(MODEL_FILE)
 model, threshold = saved['model'], saved['threshold']
 labels, probabilities = saved['validation_labels'], saved['validation_probabilities']
+cost_fp, cost_fn = saved['cost_fp'], saved['cost_fn']
 
 
 def score(frame):
     """Use the same saved pipeline for one record or a batch."""
     return model.predict_proba(frame[MODEL_COLUMNS])[:, 1]
+
+
+def priority_style(value):
+    """Colour only the review-priority label in an uploaded queue."""
+    colours = {'Routine review': ('#E7F4EB', '#1D5F45'),
+               'Manual review': ('#FFF2CC', '#805700'),
+               'Priority review': ('#FCE8E6', '#9A2E28')}
+    background, foreground = colours[value]
+    return f'background-color: {background}; color: {foreground}; font-weight: 700'
+
+
+def show_priority_legend(low_threshold):
+    """Explain the current queue cutoffs beside coloured results."""
+    st.caption(f'Green · Routine: below {low_threshold:.0%}  |  '
+               f'Amber · Manual: {low_threshold:.0%} to below {threshold:.0%}  |  '
+               f'Red · Priority: {threshold:.0%} or above. '
+               'These are review priorities, not lending decisions.')
 
 
 def show_overview():
@@ -135,10 +153,15 @@ def show_customer_result(customer, low_threshold):
     st.subheader('Review summary')
     with st.container(border=True):
         a, b, c = st.columns(3)
-        a.metric('Review priority', priority)
+        a.caption('Review priority')
+        badge = priority.lower().replace(' ', '-')
+        a.markdown(f'<span class="priority-badge {badge}">{priority}</span>',
+                   unsafe_allow_html=True)
         b.metric('Next-month default estimate', f'{probability:.1%}')
         c.metric('Estimated exposure loss', f'{expected_loss(probability, customer["LIMIT_BAL"]):,.0f} TWD')
     st.caption('This is a risk estimate from historical data. An officer makes the lending decision.')
+    show_priority_legend(low_threshold)
+    show_latest_payment_what_if(customer, probability)
     show_history(customer)
     st.subheader('Points to check')
     st.caption('Approximate associations from a separate explanation analysis; they are not causes.')
@@ -148,9 +171,21 @@ def show_customer_result(customer, low_threshold):
     if not reasons:
         st.write('No specific account detail stood out in the explanation analysis.')
     with st.expander('Assumed cost calculation'):
-        st.write(f'If a default is missed: {probability * COST_FALSE_NEGATIVE:,.0f} cost units. '
-                 f'If a non-default is flagged: {(1 - probability) * COST_FALSE_POSITIVE:,.0f} cost units.')
+        st.write(f'If a default is missed: {probability * cost_fn:,.0f} cost units. '
+                 f'If a non-default is flagged: {(1 - probability) * cost_fp:,.0f} cost units.')
+        st.caption('Expected loss is in Taiwan dollars; cost-matrix values are assumed cost units on a different scale.')
         st.caption('Illustrative costs only; they are not bank charges or a decision rule for this individual.')
+
+
+def show_latest_payment_what_if(customer, probability):
+    """Show an illustrative score if the latest repayment were current."""
+    if customer['PAY_1'] <= 0:
+        return
+    changed = customer.copy()
+    changed['PAY_1'] = 0
+    revised = float(score(pd.DataFrame([changed]))[0])
+    st.write(f'If the latest repayment were current: **{probability:.1%} → {revised:.1%}**')
+    st.caption('An estimate from historical patterns, not a promise or a cause.')
 
 
 def show_history(customer):
@@ -194,6 +229,15 @@ def show_batch(low_threshold):
 def display_batch_results(data, low_threshold):
     """Show scored rows, expected loss, workload, and CSV download."""
     data = score_batch(model, data, low_threshold, threshold)
+    capacity = st.number_input('Manual reviews your team can handle per file',
+                               min_value=0, value=None)
+    if capacity is not None:
+        low_threshold = low_cutoff_for_capacity(data['default_probability'], threshold, capacity)
+        data['review_priority'] = zone(data['default_probability'], low_threshold, threshold)
+        st.caption('This keeps manual reviews within the team’s capacity. It is a workload limit, not a cost-optimal rule.')
+    workload = data['review_priority'].value_counts()
+    st.write('Workload: ' + ' · '.join(
+        f'{name}: {workload.get(name, 0)}' for name in ('Routine review', 'Manual review', 'Priority review')))
     a, b, c = st.columns(3)
     a.metric('Accounts in file', f'{len(data):,}')
     b.metric('Priority reviews', f"{(data['review_priority'] == 'Priority review').sum():,}")
@@ -211,11 +255,13 @@ def display_batch_results(data, low_threshold):
     st.caption(f'{len(visible):,} accounts shown, ordered by estimated loss. The full scored file is available below.')
     columns = ['CSV row'] + (['ID'] if 'ID' in data else [])
     columns += ['review_priority', 'Default estimate (%)', 'expected_loss']
-    st.dataframe(visible.sort_values('expected_loss', ascending=False)[columns],
+    ordered = visible.sort_values('expected_loss', ascending=False)[columns]
+    st.dataframe(ordered.style.map(priority_style, subset=['review_priority']),
                  hide_index=True, width='stretch', column_config={
                      'review_priority': st.column_config.TextColumn('Review priority'),
                      'Default estimate (%)': st.column_config.NumberColumn(format='%.1f'),
                      'expected_loss': st.column_config.NumberColumn('Estimated loss (TWD)', format='%.0f')})
+    show_priority_legend(low_threshold)
     st.download_button('Download scored CSV', data.to_csv(index=False), 'scored_customers.csv', 'text/csv')
 
 
@@ -223,8 +269,8 @@ def show_simulator():
     """Recalculate validation errors and costs under changed assumptions."""
     st.title('Review policy')
     st.caption('Explore how assumed error costs change the review cutoff on historical evaluation records.')
-    false_positive_cost = st.slider('Cost of a false alarm', 1000, 100000, COST_FALSE_POSITIVE, 1000)
-    false_negative_cost = st.slider('Cost of a missed default', 1000, 200000, COST_FALSE_NEGATIVE, 1000)
+    false_positive_cost = st.slider('Cost of a false alarm', 1000, 100000, cost_fp, 1000)
+    false_negative_cost = st.slider('Cost of a missed default', 1000, 200000, cost_fn, 1000)
     table = threshold_table(labels, probabilities, false_positive_cost, false_negative_cost)
     optimal = best_threshold(table)
     chosen = st.slider('Review threshold', 0.01, 0.99, float(threshold), 0.01)
@@ -256,6 +302,7 @@ def show_policy_details(cost_fp, cost_fn, theoretical):
         st.table(matrix)
         st.write(f'Theoretical break-even cutoff: {cost_fp:,} / ({cost_fp:,} + {cost_fn:,}) = **{theoretical:.1%}**.')
         st.caption('This theoretical rule assumes well-calibrated probabilities; the chart uses measured validation cost.')
+        st.caption('Expected loss is in Taiwan dollars; cost-matrix values are assumed cost units on a different scale.')
         sensitivity = sensitivity_table(labels, probabilities, cost_fp)
         st.write('Best measured cutoff when the missed-default cost changes relative to the false-alarm cost:')
         st.line_chart(sensitivity.set_index('FN_to_FP_ratio')['best_threshold'])
@@ -267,7 +314,7 @@ def show_cost_chart(table, optimal, chosen, theoretical):
     axis.plot(table['threshold'], table['total_cost'], label='Assumed validation cost')
     axis.axvline(optimal, color='green', linestyle='--', label=f'Lowest cost: {optimal:.0%}')
     axis.axvline(chosen, color='orange', linestyle=':', label=f'Current: {chosen:.0%}')
-    axis.axvline(theoretical, color='slateblue', linestyle='-.', label=f'Theory: {theoretical:.0%}')
+    axis.axvline(theoretical, color='slateblue', linestyle='-.', label=f'Break-even: {theoretical:.0%}')
     axis.set(xlabel='Review threshold', ylabel='Assumed cost units')
     axis.legend(); figure.tight_layout()
     st.pyplot(figure); plt.close(figure)
@@ -290,5 +337,5 @@ elif page == 'Review a file':
 else:
     show_simulator()
 st.divider()
-st.caption(f'Historical-data decision support · Saved assumptions: false alarm {COST_FALSE_POSITIVE:,}, '
-           f'missed default {COST_FALSE_NEGATIVE:,} cost units · Every lending decision requires human review.')
+st.caption(f'Historical-data decision support · Saved assumptions: false alarm {cost_fp:,}, '
+           f'missed default {cost_fn:,} cost units · Every lending decision requires human review.')

@@ -30,7 +30,7 @@ The precision–recall baseline is the validation default rate, about 22.1%. Ran
 | No default | 0 (true negative) | 10,000 (false positive) |
 | Default | 50,000 (false negative) | 0 (true positive) |
 
-These are **hypothetical cost units, not bank costs or rupees**. Total assumed cost = `FP × 10,000 + FN × 50,000`. The theoretical break-even cutoff is `10,000 / (10,000 + 50,000) = 0.1667` if probabilities are well calibrated and these are the relevant costs. Sweeping validation cutoffs from 0.01 to 0.99 found **0.15** as the measured minimum. The [threshold table](threshold_table.csv), [cost plot](threshold_cost.png), and [cost-ratio sensitivity plot](cost_sensitivity.png) show the tradeoff.
+These are **hypothetical cost units, not bank costs or rupees**. Total assumed cost = `FP × 10,000 + FN × 50,000`. The theoretical break-even cutoff is `10,000 / (10,000 + 50,000) = 0.1667` if probabilities are well calibrated and these are the relevant costs. Sweeping validation cutoffs from 0.01 to 0.99 found **0.15** as the measured minimum. Across 200 seeded resamples of validation rows, the best cutoff had a 5th-to-95th percentile range of **0.13 to 0.19** (median **0.15**). This describes sampling variation, not a guarantee for another population. The [threshold summary](threshold_summary.csv), [threshold table](threshold_table.csv), [cost plot](threshold_cost.png), and [cost-ratio sensitivity plot](cost_sensitivity.png) show the tradeoff.
 
 ![Validation threshold cost](threshold_cost.png)
 

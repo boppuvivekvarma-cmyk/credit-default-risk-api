@@ -1,2 +1,2 @@
-theoretical_cutoff,validation_minimum,assumed_false_alarm_cost,assumed_missed_default_cost
-0.16666666666666666,0.15,10000,50000
+theoretical_cutoff,validation_minimum,bootstrap_5th,bootstrap_median,bootstrap_95th,assumed_false_alarm_cost,assumed_missed_default_cost
+0.16666666666666666,0.15,0.13,0.15,0.19,10000,50000
