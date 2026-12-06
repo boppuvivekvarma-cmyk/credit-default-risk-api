@@ -188,7 +188,7 @@ def show_latest_payment_what_if(customer, probability):
     st.caption('An estimate from historical patterns, not a promise or a cause.')
 
 
-def show_history(customer):
+def show_history(customer, expanded=False):
     """Let the officer verify the six recorded months behind a score."""
     rows = []
     for month in range(1, 7):
@@ -196,7 +196,7 @@ def show_history(customer):
                      'Repayment code': int(customer[f'PAY_{month}']),
                      'Bill (TWD)': float(customer[f'BILL_AMT{month}']),
                      'Paid (TWD)': float(customer[f'PAY_AMT{month}'])})
-    with st.expander('Verify six-month account history'):
+    with st.expander('Verify six-month account history', expanded=expanded):
         st.dataframe(pd.DataFrame(rows), hide_index=True, width='stretch')
 
 
@@ -223,10 +223,10 @@ def show_batch(low_threshold):
     data = read_upload(upload)
     if data is None:
         return
-    display_batch_results(data, low_threshold)
+    display_batch_results(data, low_threshold, upload.file_id)
 
 
-def display_batch_results(data, low_threshold):
+def display_batch_results(data, low_threshold, file_id):
     """Show scored rows, expected loss, workload, and CSV download."""
     data = score_batch(model, data, low_threshold, threshold)
     capacity = st.number_input('Manual reviews your team can handle per file',
@@ -252,15 +252,21 @@ def display_batch_results(data, low_threshold):
         visible = visible[row_match | id_match]
     visible = visible.copy()
     visible['Default estimate (%)'] = visible['default_probability'] * 100
-    st.caption(f'{len(visible):,} accounts shown, ordered by estimated loss. The full scored file is available below.')
+    st.caption(f'{len(visible):,} accounts shown, ordered by estimated loss. Select a row to see its six-month history.')
     columns = ['CSV row'] + (['ID'] if 'ID' in data else [])
     columns += ['review_priority', 'Default estimate (%)', 'expected_loss']
-    ordered = visible.sort_values('expected_loss', ascending=False)[columns]
-    st.dataframe(ordered.style.map(priority_style, subset=['review_priority']),
-                 hide_index=True, width='stretch', column_config={
+    ordered = visible.sort_values('expected_loss', ascending=False)
+    selected = st.dataframe(ordered[columns].style.map(priority_style, subset=['review_priority']),
+                 hide_index=True, width='stretch', key=f'batch_queue_{file_id}_{group}_{search}',
+                 on_select='rerun', selection_mode='single-row',
+                 column_config={
                      'review_priority': st.column_config.TextColumn('Review priority'),
                      'Default estimate (%)': st.column_config.NumberColumn(format='%.1f'),
                      'expected_loss': st.column_config.NumberColumn('Estimated loss (TWD)', format='%.0f')})
+    if selected.selection.rows:
+        customer = ordered.iloc[selected.selection.rows[0]]
+        st.subheader(f'Six-month history · CSV row {int(customer["CSV row"])}')
+        show_history(customer.to_dict(), expanded=True)
     show_priority_legend(low_threshold)
     st.download_button('Download scored CSV', data.to_csv(index=False), 'scored_customers.csv', 'text/csv')
 
