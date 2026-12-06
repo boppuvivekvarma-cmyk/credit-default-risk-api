@@ -191,6 +191,7 @@ def display_batch_results(data, low_threshold):
     columns += ['review_priority', 'Default estimate (%)', 'expected_loss']
     st.dataframe(visible.sort_values('expected_loss', ascending=False)[columns],
                  hide_index=True, width='stretch', column_config={
+                     'review_priority': st.column_config.TextColumn('Review priority'),
                      'Default estimate (%)': st.column_config.NumberColumn(format='%.1f'),
                      'expected_loss': st.column_config.NumberColumn('Estimated loss (TWD)', format='%.0f')})
     st.download_button('Download scored CSV', data.to_csv(index=False), 'scored_customers.csv', 'text/csv')

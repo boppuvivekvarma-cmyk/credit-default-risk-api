@@ -21,6 +21,15 @@ def feature_label(name, value):
     return f'Month {month} {kind} was {value:,.0f}'
 
 
+def reason_group(name):
+    """Group related inputs so the officer does not see duplicate reasons."""
+    if name.startswith('PAY_') or name in ('max_delay', 'months_delayed'):
+        return 'repayment history'
+    if name.startswith('BILL_') or name in ('LIMIT_BAL', 'avg_utilization'):
+        return 'bill and limit'
+    return 'payment amount'
+
+
 def explain_customer(explainer, customer):
     """Return up to three positive linear contributions, not RF causes."""
     raw = pd.DataFrame([customer])
@@ -29,5 +38,13 @@ def explain_customer(explainer, customer):
     weights = explainer.named_steps['classifier'].coef_[0]
     contributions = list(zip(FEATURE_COLUMNS, scaled * weights))
     positive = sorted((item for item in contributions if item[1] > 0),
-                      key=lambda item: item[1], reverse=True)[:3]
-    return [feature_label(name, engineered[name]) for name, _ in positive]
+                      key=lambda item: item[1], reverse=True)
+    reasons, used_groups = [], set()
+    for name, _ in positive:
+        group = reason_group(name)
+        if group not in used_groups:
+            reasons.append(feature_label(name, engineered[name]))
+            used_groups.add(group)
+        if len(reasons) == 3:
+            break
+    return reasons
