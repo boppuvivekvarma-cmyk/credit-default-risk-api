@@ -54,7 +54,8 @@ def go_to(page):
 
 def customer_inputs():
     """Collect only the 19 fields used by the final model."""
-    values = {'LIMIT_BAL': st.number_input('Credit limit (Taiwan dollars)', min_value=1.0, value=None)}
+    values = {'LIMIT_BAL': st.number_input('Credit limit (Taiwan dollars) — required',
+                                          min_value=1.0, value=None)}
     st.caption('Month 1 is most recent. Enter six months of statements from the same customer.')
     st.info('Repayment code: -2 or -1 means no delay, 0 means current, and a positive number is months delayed.')
     for month in range(1, 7):
@@ -100,8 +101,11 @@ def show_manual_entry(low_threshold):
         submitted = st.form_submit_button('Calculate review estimate')
     if not submitted:
         return
+    if customer['LIMIT_BAL'] is None:
+        st.error('Credit limit is blank. Enter it in the first field above, then calculate again.')
+        return
     if any(value is None for value in customer.values()):
-        st.warning('Enter the credit limit and all six months of bills, payments, and repayment codes.')
+        st.warning('Complete every month’s repayment code, bill, and paid amount, then calculate again.')
         return
     show_customer_result(customer, low_threshold)
 
