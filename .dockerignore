@@ -5,6 +5,8 @@
 !.streamlit
 !.streamlit/config.toml
 !.streamlit/style.css
+!examples
+!examples/bank_officer_upload.csv
 !src
 !src/**
 !models
