@@ -1,4 +1,4 @@
-"""Session-only dashboard records; never alter the trained model's inputs."""
+"""Dashboard score summaries; never alter the trained model's inputs."""
 from hashlib import sha256
 
 import pandas as pd
@@ -38,7 +38,7 @@ def add_predictions(records, customers, probabilities, priorities, threshold, ti
 
 
 def dashboard_counts(records):
-    """Calculate six KPIs from successful session predictions only."""
+    """Calculate six KPIs from successful predictions only."""
     rows = list(records.values())
     return {'total': len(rows),
             'high': sum(row['risk_category'] == 'High risk' for row in rows),

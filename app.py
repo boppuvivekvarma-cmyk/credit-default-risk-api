@@ -14,6 +14,7 @@ from src.data_prep import MODEL_COLUMNS, MONEY_COLUMNS, lookup_account, read_cus
 from src.dashboard import add_predictions, dashboard_counts, dashboard_frame
 from src.reasons import explain_customer
 from src.settings import INR_PER_TWD, MODEL_FILE
+from src import storage
 
 st.set_page_config(page_title='Credit Risk Review', layout='wide')
 style = (Path(__file__).parent / '.streamlit' / 'style.css').read_text(encoding='utf-8')
@@ -25,6 +26,12 @@ saved = joblib.load(MODEL_FILE)
 model, threshold = saved['model'], saved['threshold']
 labels, probabilities = saved['validation_labels'], saved['validation_probabilities']
 cost_fp, cost_fn = saved['cost_fp'], saved['cost_fn']
+if storage.configured():
+    try:
+        storage.initialize()
+    except Exception as error:
+        st.error(f'MySQL is configured but unavailable: {error}. Check MYSQL_URL and the database server.')
+        st.stop()
 
 
 def inr(value):
@@ -91,7 +98,7 @@ def show_overview():
     st.markdown('<div class="overview-eyebrow">CREDIT RISK INTELLIGENCE</div>', unsafe_allow_html=True)
     st.title('Portfolio overview')
     st.markdown('<div class="overview-intro">Monitor analyzed accounts, default estimates and review priorities in this browser session.</div>', unsafe_allow_html=True)
-    records = st.session_state.get('dashboard_records', {})
+    records = storage.load_accounts() if storage.configured() else st.session_state.get('dashboard_records', {})
     totals = dashboard_counts(records)
     cards = [('total', '◎', 'Total accounts analyzed', totals['total']),
              ('high', '△', 'High-risk accounts', totals['high']),
@@ -105,8 +112,10 @@ def show_overview():
             column.markdown(f'<div class="overview-kpi {tone}"><span class="kpi-symbol">{symbol}</span>'
                             f'<span class="kpi-number">{display_value}</span><span class="kpi-label">{label}</span></div>',
                             unsafe_allow_html=True)
-    st.markdown(f'<div class="overview-note">Live session results only. “Predicted defaults” counts accounts flagged at the saved {threshold:.0%} cutoff; risk bands use the review-priority cutoffs. '
-                'Outstanding loan balances are unavailable, so exposure is N/A. No bank database is connected.</div>', unsafe_allow_html=True)
+    scope = ('Shared anonymized demo results from MySQL.' if storage.configured()
+             else 'Results in this browser session only; MySQL is not configured.')
+    st.markdown(f'<div class="overview-note">{scope} “Predicted defaults” counts accounts flagged at the saved {threshold:.0%} cutoff; risk bands use the review-priority cutoffs. '
+                'Outstanding loan balances are unavailable, so exposure is N/A.</div>', unsafe_allow_html=True)
     show_dashboard_analytics(dashboard_frame(records))
     st.markdown('<div class="overview-section">What would you like to do?</div>', unsafe_allow_html=True)
     tasks = [('Review a file', 'Review a customer file', 'Upload a CSV of customer accounts, inspect priorities and download scored results.'),
@@ -118,7 +127,7 @@ def show_overview():
                         unsafe_allow_html=True)
             st.button(f'Open {title}', key=f'overview_{destination}', on_click=go_to,
                       args=(destination,), width='stretch')
-    st.caption('Educational demonstration · anonymized uploads only · session results are cleared when this browser session ends.')
+    st.caption('Educational demonstration · anonymized uploads only · database stores score summaries only when configured.')
 
 
 def show_dashboard_analytics(data):
@@ -180,10 +189,14 @@ def show_dashboard_analytics(data):
 
 def record_dashboard(customers, probabilities, priorities):
     """Merge successful scores into the current session's central collection."""
-    previous = st.session_state.get('dashboard_records', {})
-    st.session_state.dashboard_records = add_predictions(
+    previous = {} if storage.configured() else st.session_state.get('dashboard_records', {})
+    updated = add_predictions(
         previous, customers, probabilities, priorities, threshold,
         datetime.now().astimezone().isoformat(timespec='microseconds'))
+    if storage.configured():
+        storage.upsert_accounts(updated)
+    else:
+        st.session_state.dashboard_records = updated
 
 
 def go_to(page):
@@ -227,7 +240,7 @@ def repayment_label(code):
 def show_single(low_threshold):
     """Review one uploaded row or a manually entered account."""
     st.title('Review one account')
-    st.caption('Use an exported account row when available. Results are saved only if you choose Save result to session history.')
+    st.caption('Use an exported account row when available. Save a result explicitly to add it to prediction history.')
     st.warning('Educational demo: use anonymized sample data only, not real customer records.')
     currency_note()
     show_customer_search(low_threshold)
@@ -391,11 +404,11 @@ def show_customer_result(customer, low_threshold, include_history=True):
              'This is not an approval or rejection.')
     show_probability_meter(probability, priority)
     show_priority_legend(low_threshold)
-    if st.button('Save result to session history', key='save_single_result'):
+    if st.button('Save result to history', key='save_single_result'):
         save_history_rows(pd.DataFrame([{'account': str(customer.get('ID', 'Manual entry')),
                                          'default_probability': probability,
                                          'review_priority': priority}]), 'One account')
-        st.success('Saved in this browser session. Open Prediction history to compare it.')
+        st.success('Saved. Open Prediction history to compare it.')
     show_latest_payment_what_if(customer, probability)
     if include_history:
         show_history(customer)
@@ -501,12 +514,12 @@ def display_batch_results(data, low_threshold, file_id):
     c.metric('Average default estimate', f"{data['default_probability'].mean():.1%}")
     d.metric('Estimated total loss (approx. INR)', inr(data['expected_loss'].sum()))
     show_portfolio_breakdown(data)
-    if st.button('Save these results to session history', key=f'save_batch_{file_id}'):
+    if st.button('Save these results to history', key=f'save_batch_{file_id}'):
         accounts = data['ID'].astype(str) if 'ID' in data else data['CSV row'].map(lambda n: f'CSV row {n}')
         history_rows = data[['default_probability', 'review_priority']].copy()
         history_rows.insert(0, 'account', accounts.to_numpy())
         save_history_rows(history_rows, 'CSV upload')
-        st.success(f'Saved {len(data):,} results in this browser session.')
+        st.success(f'Saved {len(data):,} results.')
     st.subheader('Review queue')
     group = st.selectbox('Review priority', ['All', 'Priority review', 'Manual review', 'Routine review'])
     visible = data if group == 'All' else data[data['review_priority'] == group]
@@ -541,20 +554,24 @@ def display_batch_results(data, low_threshold, file_id):
 
 
 def save_history_rows(rows, source):
-    """Keep score metadata in session memory; never retain statement amounts."""
+    """Save score metadata only; never retain statement amounts."""
     saved_at = datetime.now().astimezone().isoformat(timespec='microseconds')
     snapshot = rows.copy()
     snapshot.insert(0, 'saved_at', saved_at)
     snapshot.insert(1, 'source', source)
-    previous = st.session_state.get('prediction_history', pd.DataFrame())
-    st.session_state.prediction_history = pd.concat([previous, snapshot], ignore_index=True)
+    if storage.configured():
+        storage.append_history(snapshot)
+    else:
+        previous = st.session_state.get('prediction_history', pd.DataFrame())
+        st.session_state.prediction_history = pd.concat([previous, snapshot], ignore_index=True)
 
 
 def show_prediction_history():
     """Search, compare, and inspect changes in this session's saved estimates."""
     st.title('Prediction history')
-    st.caption('Results saved in this browser session only. Closing the session clears them; no bank database is connected.')
-    history = st.session_state.get('prediction_history')
+    st.caption('Shared anonymized demo results in MySQL.' if storage.configured()
+               else 'Results saved in this browser session only. Closing the session clears them.')
+    history = storage.load_history() if storage.configured() else st.session_state.get('prediction_history')
     if history is None or history.empty:
         st.info('Save a result from Review one account or Review a file to begin.')
         return
@@ -576,9 +593,9 @@ def show_prediction_history():
         comparison['saved_at'] = pd.to_datetime(comparison.saved_at)
         st.line_chart(comparison, x='saved_at', y='default_probability', color='account')
         st.caption('Changes show different saved estimates; they do not prove that an account improved or worsened.')
-    st.download_button('Download session history', history.to_csv(index=False),
+    st.download_button('Download prediction history', history.to_csv(index=False),
                        'prediction_history.csv', 'text/csv')
-    if st.button('Clear session history'):
+    if not storage.configured() and st.button('Clear session history'):
         del st.session_state['prediction_history']
         st.rerun()
 
