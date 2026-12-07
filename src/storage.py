@@ -1,4 +1,4 @@
-"""Optional MySQL storage for anonymized demo results.
+"""Optional MySQL storage for anonymized demo analyses.
 
 Set MYSQL_URL=mysql+pymysql://user:password@host:3306/database.
 The database must exist; this module creates only its two application tables.
@@ -13,6 +13,14 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 import pandas as pd
+
+from src.dashboard import account_key
+from src.data_prep import MODEL_COLUMNS, MONEY_COLUMNS
+from src.settings import INR_PER_TWD
+
+
+INPUT_COLUMNS = [name.lower() + ('_inr' if name in MONEY_COLUMNS else '')
+                 for name in MODEL_COLUMNS]
 
 
 def setting(name):
@@ -74,7 +82,7 @@ def connection():
 
 
 def initialize():
-    """Create tables without storing raw IDs or uploaded financial rows."""
+    """Create demo tables; account inputs are stored without raw customer IDs."""
     private_ref('configuration-check')
     with connection() as conn, conn.cursor() as cursor:
         cursor.execute('''CREATE TABLE IF NOT EXISTS scored_accounts (
@@ -95,6 +103,13 @@ def initialize():
             review_priority VARCHAR(20) NOT NULL,
             INDEX history_saved_at (saved_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4''')
+        fields = ', '.join(f'{name} DOUBLE NOT NULL' for name in INPUT_COLUMNS)
+        cursor.execute(f'''CREATE TABLE IF NOT EXISTS account_inputs (
+            account_hash CHAR(64) PRIMARY KEY,
+            source VARCHAR(30) NOT NULL,
+            analyzed_at VARCHAR(40) NOT NULL,
+            {fields}
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4''')
 
 
 def load_accounts():
@@ -107,8 +122,8 @@ def load_accounts():
                 for row in cursor.fetchall()}
 
 
-def upsert_accounts(records):
-    """One latest score per hashed account key; no source ID is written."""
+def upsert_accounts(records, customers=None, source=None):
+    """Atomically save latest scores and their 19 inputs, without raw IDs."""
     if not records:
         return
     rows = [(private_ref(key), private_ref(key)[:10].upper(),
@@ -121,6 +136,21 @@ def upsert_accounts(records):
             ON DUPLICATE KEY UPDATE default_probability=VALUES(default_probability),
               risk_category=VALUES(risk_category), review_priority=VALUES(review_priority),
               prediction=VALUES(prediction), analyzed_at=VALUES(analyzed_at)''', rows)
+        if customers is not None:
+            if source not in ('Manual entry', 'Single CSV', 'CSV ID search', 'CSV upload'):
+                raise ValueError('Unknown analysis source.')
+            input_rows = []
+            for _, customer in customers.iterrows():
+                key = account_key(customer)
+                values = [float(customer[name]) * (INR_PER_TWD if name in MONEY_COLUMNS else 1)
+                          for name in MODEL_COLUMNS]
+                input_rows.append((private_ref(key), source, records[key]['analyzed_at'], *values))
+            columns = ', '.join(['account_hash', 'source', 'analyzed_at'] + INPUT_COLUMNS)
+            placeholders = ', '.join(['%s'] * (3 + len(INPUT_COLUMNS)))
+            updates = ', '.join(f'{name}=VALUES({name})' for name in
+                                ['source', 'analyzed_at'] + INPUT_COLUMNS)
+            cursor.executemany(f'''INSERT INTO account_inputs ({columns})
+                VALUES ({placeholders}) ON DUPLICATE KEY UPDATE {updates}''', input_rows)
 
 
 def load_history():

@@ -99,7 +99,7 @@ def show_overview():
     st.markdown(f'<style>{overview_style}</style>', unsafe_allow_html=True)
     st.markdown('<div class="overview-eyebrow">CREDIT RISK INTELLIGENCE</div>', unsafe_allow_html=True)
     st.title('Portfolio overview')
-    st.markdown('<div class="overview-intro">Monitor analyzed accounts, default estimates and review priorities in this browser session.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="overview-intro">Monitor analyzed accounts, default estimates and review priorities.</div>', unsafe_allow_html=True)
     records = storage.load_accounts() if storage.configured() else st.session_state.get('dashboard_records', {})
     totals = dashboard_counts(records)
     cards = [('total', '◎', 'Total accounts analyzed', totals['total']),
@@ -129,7 +129,7 @@ def show_overview():
                         unsafe_allow_html=True)
             st.button(f'Open {title}', key=f'overview_{destination}', on_click=go_to,
                       args=(destination,), width='stretch')
-    st.caption('Educational demonstration · anonymized uploads only · database stores score summaries only when configured.')
+    st.caption('Educational demonstration · anonymized uploads only · MySQL stores analyzed inputs and results when configured.')
 
 
 def show_dashboard_analytics(data):
@@ -189,14 +189,14 @@ def show_dashboard_analytics(data):
                                 'Default probability (%)': st.column_config.NumberColumn(format='%.1f')})
 
 
-def record_dashboard(customers, probabilities, priorities):
-    """Merge successful scores into the current session's central collection."""
+def record_dashboard(customers, probabilities, priorities, source):
+    """Save validated inputs with successful scores when MySQL is configured."""
     previous = {} if storage.configured() else st.session_state.get('dashboard_records', {})
     updated = add_predictions(
         previous, customers, probabilities, priorities, threshold,
         datetime.now().astimezone().isoformat(timespec='microseconds'))
     if storage.configured():
-        storage.upsert_accounts(updated)
+        storage.upsert_accounts(updated, customers, source)
     else:
         st.session_state.dashboard_records = updated
 
@@ -269,7 +269,7 @@ def show_single(low_threshold):
         if st.session_state.get('single_recorded_file') != upload.file_id:
             probability = float(score(data)[0])
             priority = zone([probability], low_threshold, threshold)[0]
-            record_dashboard(data, [probability], [priority])
+            record_dashboard(data, [probability], [priority], 'Single CSV')
             st.session_state.single_recorded_file = upload.file_id
         show_customer_result(data.iloc[0].to_dict(), low_threshold)
         return
@@ -341,7 +341,7 @@ def show_customer_search(low_threshold):
     if st.button('Analyze Credit Risk'):
         probability = float(score(pd.DataFrame([customer]))[0])
         priority = zone([probability], low_threshold, threshold)[0]
-        record_dashboard(pd.DataFrame([customer]), [probability], [priority])
+        record_dashboard(pd.DataFrame([customer]), [probability], [priority], 'CSV ID search')
         st.session_state.search_analyzed_key = account_key
     if st.session_state.get('search_analyzed_key') == account_key:
         show_customer_result(customer, low_threshold, include_history=False)
@@ -365,7 +365,7 @@ def show_manual_entry(low_threshold):
         customer = st.session_state.manual_customer
         probability = float(score(pd.DataFrame([customer]))[0])
         priority = zone([probability], low_threshold, threshold)[0]
-        record_dashboard(pd.DataFrame([customer]), [probability], [priority])
+        record_dashboard(pd.DataFrame([customer]), [probability], [priority], 'Manual entry')
     if 'manual_customer' in st.session_state:
         show_customer_result(st.session_state.manual_customer, low_threshold)
 
@@ -468,7 +468,7 @@ def show_portfolio_breakdown(data):
 
 
 def show_batch(low_threshold):
-    """Validate, score, and download an uploaded CSV without saving it."""
+    """Validate, score, and download an uploaded CSV."""
     st.title('Review a customer file')
     st.warning('Educational demo: upload anonymized sample data only, not real customer records.')
     currency_note()
@@ -509,7 +509,7 @@ def display_batch_results(data, low_threshold, file_id):
         low_threshold = low_cutoff_for_capacity(data['default_probability'], threshold, capacity)
         data['review_priority'] = zone(data['default_probability'], low_threshold, threshold)
         st.caption('This keeps manual reviews within the team’s capacity. It is a workload limit, not a cost-optimal rule.')
-    record_dashboard(data, data['default_probability'], data['review_priority'])
+    record_dashboard(data, data['default_probability'], data['review_priority'], 'CSV upload')
     workload = data['review_priority'].value_counts()
     st.write('Workload: ' + ' · '.join(
         f'{name}: {workload.get(name, 0)}' for name in ('Routine review', 'Manual review', 'Priority review')))
