@@ -13,7 +13,7 @@ from src.cost import (best_threshold, counts, expected_loss, low_cutoff_for_capa
 from src.data_prep import MODEL_COLUMNS, lookup_account, read_customer_csv
 from src.dashboard import add_predictions, dashboard_counts, dashboard_frame
 from src.reasons import explain_customer
-from src.settings import MODEL_FILE
+from src.settings import INR_PER_TWD, MODEL_FILE
 
 st.set_page_config(page_title='Credit Risk Review', layout='wide')
 style = (Path(__file__).parent / '.streamlit' / 'style.css').read_text(encoding='utf-8')
@@ -25,6 +25,17 @@ saved = joblib.load(MODEL_FILE)
 model, threshold = saved['model'], saved['threshold']
 labels, probabilities = saved['validation_labels'], saved['validation_probabilities']
 cost_fp, cost_fn = saved['cost_fp'], saved['cost_fn']
+
+
+def inr(value):
+    """Approximate INR display for source amounts recorded in TWD."""
+    return f'₹{float(value) * INR_PER_TWD:,.0f}'
+
+
+def currency_note():
+    st.caption('Approximate INR display: 1 TWD = ₹2.81 '
+               '([7 Dec 2026 reference](https://www.xe.com/en-us/currencyconverter/convert/?Amount=1&From=TWD&To=INR)). '
+               'UCI records and uploaded CSV model fields remain in TWD; this is not a live exchange rate.')
 
 
 def score(frame):
@@ -68,71 +79,90 @@ def show_probability_meter(probability, priority):
 
 def show_overview():
     """Show session prediction totals before the three review tasks."""
-    st.caption('CREDIT OPERATIONS  /  EDUCATIONAL DEMONSTRATION')
-    st.title('Credit risk overview')
-    st.caption('Current browser session · anonymized demonstration records · no connected bank portfolio')
+    overview_style = (Path(__file__).parent / '.streamlit' / 'overview.css').read_text(encoding='utf-8')
+    st.markdown(f'<style>{overview_style}</style>', unsafe_allow_html=True)
+    st.markdown('<div class="overview-eyebrow">CREDIT RISK INTELLIGENCE</div>', unsafe_allow_html=True)
+    st.title('Portfolio overview')
+    st.markdown('<div class="overview-intro">Monitor analyzed accounts, default estimates and review priorities in this browser session.</div>', unsafe_allow_html=True)
     records = st.session_state.get('dashboard_records', {})
     totals = dashboard_counts(records)
-    cards = [('Accounts analyzed', totals['total']), ('High risk', totals['high']),
-             ('Medium risk', totals['medium']), ('Low risk', totals['low']),
-             ('Predicted defaults', totals['defaults']), ('Portfolio exposure', 'N/A')]
+    cards = [('total', '◎', 'Total accounts analyzed', totals['total']),
+             ('high', '△', 'High-risk accounts', totals['high']),
+             ('medium', '◉', 'Medium-risk accounts', totals['medium']),
+             ('low', '◇', 'Low-risk accounts', totals['low']),
+             ('default', '↗', 'Predicted defaults', totals['defaults']),
+             ('exposure', '▣', 'Portfolio exposure', 'N/A')]
     for start in (0, 3):
-        for column, (label, value) in zip(st.columns(3), cards[start:start + 3]):
-            with column.container(border=True):
-                st.metric(label, f'{value:,}' if isinstance(value, int) else value)
-    st.caption(f'Predicted defaults means probabilities at or above the saved {threshold:.0%} review cutoff. '
-               'Risk bands use the review-priority cutoffs. Neither is a lending decision.')
-    st.caption('Outstanding loan balance is absent from this dataset, so portfolio, high-risk, and predicted-default exposure are N/A. Credit limit and statement bills are different measures.')
+        for column, (tone, symbol, label, value) in zip(st.columns(3), cards[start:start + 3]):
+            display_value = f'{value:,}' if isinstance(value, int) else value
+            column.markdown(f'<div class="overview-kpi {tone}"><span class="kpi-symbol">{symbol}</span>'
+                            f'<span class="kpi-number">{display_value}</span><span class="kpi-label">{label}</span></div>',
+                            unsafe_allow_html=True)
+    st.markdown(f'<div class="overview-note">Live session results only. “Predicted defaults” counts accounts flagged at the saved {threshold:.0%} cutoff; risk bands use the review-priority cutoffs. '
+                'Outstanding loan balances are unavailable, so exposure is N/A. No bank database is connected.</div>', unsafe_allow_html=True)
     show_dashboard_analytics(dashboard_frame(records))
-    st.subheader('Choose your task')
-    tasks = [('Review a file', 'Upload a customer CSV, filter the queue, and download scored results.'),
-             ('Review one account', 'Find an account by ID, upload one row, or enter six months manually.'),
-             ('Review policy', 'Explore assumed costs and the review threshold.')]
-    for column, (name, description) in zip(st.columns(3), tasks):
-        with column.container(border=True):
-            st.markdown(f'#### {name}')
-            st.write(description)
-            st.button(name, key=f'overview_{name}', on_click=go_to, args=(name,),
-                      width='stretch')
-    st.caption('Results exist only during this browser session. Upload anonymized demonstration data only.')
+    st.markdown('<div class="overview-section">What would you like to do?</div>', unsafe_allow_html=True)
+    tasks = [('Review a file', 'Review a customer file', 'Upload a CSV of customer accounts, inspect priorities and download scored results.'),
+             ('Review one account', 'Review one account', 'Find an account by ID, upload one row or enter six months manually.'),
+             ('Review policy', 'Review policy', 'Explore how assumed false-alarm and missed-default costs affect the review cutoff.')]
+    for destination, title, description in tasks:
+        with st.container(border=True):
+            st.markdown(f'<div class="overview-task-title">{title}</div><div class="overview-task-desc">{description}</div>',
+                        unsafe_allow_html=True)
+            st.button(f'Open {title}', key=f'overview_{destination}', on_click=go_to,
+                      args=(destination,), width='stretch')
+    st.caption('Educational demonstration · anonymized uploads only · session results are cleared when this browser session ends.')
 
 
 def show_dashboard_analytics(data):
     """Draw count distributions and the latest anonymized results."""
+    st.markdown('<div class="overview-section">Portfolio analytics</div>', unsafe_allow_html=True)
     if data.empty:
-        st.info('No accounts analyzed yet. Review one account or upload a file to populate this dashboard.')
+        st.markdown('<div class="overview-panel">No accounts analyzed yet. Review one account or upload a file to populate these charts.</div>', unsafe_allow_html=True)
         return
-    colours = {'High risk': '#B65A54', 'Medium risk': '#B98A35', 'Low risk': '#3D8060'}
+    colours = {'High risk': '#C95E56', 'Medium risk': '#D5A144', 'Low risk': '#4B9B67'}
     left, right = st.columns(2)
     risk = data.risk_category.value_counts().reindex(colours, fill_value=0)
     with left:
-        st.subheader('Risk distribution')
-        fig, axis = plt.subplots(figsize=(5, 3))
-        axis.pie(risk, labels=[f'{name}: {count} ({count / len(data):.0%})'
-                                   for name, count in risk.items()],
-                 colors=list(colours.values()), wedgeprops={'width': .42}, startangle=90)
-        axis.axis('equal')
-        st.pyplot(fig, width='stretch')
-        plt.close(fig)
+        with st.container(border=True):
+            st.markdown('<div class="overview-panel-title">Risk distribution</div><div class="overview-panel-subtitle">Accounts by review band</div>', unsafe_allow_html=True)
+            fig, axis = plt.subplots(figsize=(5, 3), facecolor='#0d1210')
+            active = risk[risk > 0]
+            wedges, _ = axis.pie(active.values, colors=[colours[name] for name in active.index],
+                                  wedgeprops={'width': .37, 'edgecolor': '#0d1210'}, startangle=90)
+            axis.legend(wedges, [f'{name} · {count:,} ({count / len(data):.0%})'
+                                 for name, count in active.items()], loc='lower center',
+                        bbox_to_anchor=(.5, -.12), ncol=3, frameon=False,
+                        labelcolor='#dce9df', fontsize=8)
+            axis.axis('equal')
+            st.pyplot(fig, width='stretch')
+            plt.close(fig)
     with right:
-        st.subheader('Predicted outcomes')
-        outcome = data.prediction.value_counts().reindex(['Default flagged', 'Not flagged'], fill_value=0)
-        fig, axis = plt.subplots(figsize=(5, 3))
-        bars = axis.barh(outcome.index, outcome.values, color=['#B65A54', '#3D8060'])
-        axis.bar_label(bars, labels=[f'{count} ({count / len(data):.0%})' for count in outcome])
-        axis.set_xlim(0, max(outcome) * 1.25 + 1)
-        axis.set_xlabel('Accounts')
-        fig.tight_layout()
-        st.pyplot(fig, width='stretch')
-        plt.close(fig)
-    st.subheader('Portfolio exposure')
+        with st.container(border=True):
+            st.markdown('<div class="overview-panel-title">Predicted defaults</div><div class="overview-panel-subtitle">Flagged versus not flagged at the saved cutoff</div>', unsafe_allow_html=True)
+            outcome = data.prediction.value_counts().reindex(['Default flagged', 'Not flagged'], fill_value=0)
+            fig, axis = plt.subplots(figsize=(5, 3), facecolor='#0d1210')
+            axis.set_facecolor('#0d1210')
+            bars = axis.bar(outcome.index, outcome.values, color=['#C95E56', '#426DB0'], width=.55)
+            axis.bar_label(bars, labels=[f'{count:,} ({count / len(data):.0%})' for count in outcome],
+                           color='#e6eee8', padding=5)
+            axis.set_ylim(0, max(outcome) * 1.3 + 1)
+            axis.tick_params(colors='#c4d2c8', labelsize=8)
+            axis.yaxis.grid(True, color='#26342c', linestyle=':', alpha=.8)
+            axis.set_axisbelow(True)
+            for spine in axis.spines.values():
+                spine.set_visible(False)
+            fig.tight_layout()
+            st.pyplot(fig, width='stretch')
+            plt.close(fig)
+    st.markdown('<div class="overview-section">Exposure data</div>', unsafe_allow_html=True)
     exposure_columns = st.columns(3)
     for column, label in zip(exposure_columns, ('Total outstanding exposure',
                                                 'High-risk exposure',
                                                 'Predicted-default exposure')):
         column.metric(label, 'N/A')
-    st.info('The uploaded records contain credit limits and statement bills, but no verified outstanding loan balance. An exposure chart cannot be calculated reliably.')
-    st.subheader('Recently analyzed accounts')
+    st.caption('N/A: uploaded records have credit limits and statement bills, but no verified outstanding loan balance. An exposure chart would misrepresent these data.')
+    st.markdown('<div class="overview-section">Recently analyzed accounts</div>', unsafe_allow_html=True)
     recent = data.sort_values('analyzed_at', ascending=False).head(10).copy()
     recent['Default probability (%)'] = recent.default_probability * 100
     st.dataframe(recent[['account', 'Default probability (%)', 'risk_category',
@@ -156,15 +186,16 @@ def go_to(page):
 
 def customer_inputs():
     """Collect only the 19 fields used by the final model."""
-    values = {'LIMIT_BAL': st.number_input('Credit limit (Taiwan dollars) — required',
+    values = {'LIMIT_BAL': st.number_input('Credit limit (INR) — required',
                                           min_value=1.0, value=None)}
+    st.caption('Enter rupee amounts here. They are converted to the model’s TWD scale before prediction.')
     st.caption('Month 1 is most recent. Enter six months of statements from the same customer.')
     st.info('Repayment code: -2 or -1 means no delay, 0 means current, and a positive number is months delayed.')
     for month in range(1, 7):
         columns = st.columns(3)
         values[f'PAY_{month}'] = columns[0].selectbox(f'Month {month} repayment code', list(range(-2, 9)), index=None)
-        values[f'BILL_AMT{month}'] = columns[1].number_input(f'Month {month} bill', value=None)
-        values[f'PAY_AMT{month}'] = columns[2].number_input(f'Month {month} paid', min_value=0.0, value=None)
+        values[f'BILL_AMT{month}'] = columns[1].number_input(f'Month {month} bill (INR)', value=None)
+        values[f'PAY_AMT{month}'] = columns[2].number_input(f'Month {month} paid (INR)', min_value=0.0, value=None)
     return values
 
 
@@ -173,6 +204,7 @@ def show_single(low_threshold):
     st.title('Review one account')
     st.caption('Use an exported account row when available. Results are saved only if you choose Save result to session history.')
     st.warning('Educational demo: use anonymized sample data only, not real customer records.')
+    currency_note()
     show_customer_search(low_threshold)
     st.divider()
     st.subheader('Other ways to review one account')
@@ -214,7 +246,7 @@ def clear_customer_search():
 def show_customer_search(low_threshold):
     """Find one exact ID in a session CSV, then score its saved feature row."""
     st.subheader('Search Customer Account')
-    st.caption('Search only the anonymized CSV uploaded in this browser session. ID is never used for prediction.')
+    st.caption('Search only the anonymized CSV uploaded in this browser session. CSV money values must use the original TWD scale; results appear in approximate INR. ID is never used for prediction.')
     upload = st.file_uploader('Upload a customer dataset with an ID column', type='csv',
                               key='account_search_upload')
     if upload is not None and st.session_state.get('account_dataset_file') != upload.file_id:
@@ -261,8 +293,8 @@ def show_customer_search(low_threshold):
     customer = matches.loc[selected_index].to_dict()
     st.write(f'Customer ID: **{customer["ID"]}** · CSV row {selected_index + 2}')
     a, b = st.columns(2)
-    a.metric('Credit limit (TWD)', f'{customer["LIMIT_BAL"]:,.0f}')
-    b.metric('Latest statement bill (TWD)', f'{customer["BILL_AMT1"]:,.0f}')
+    a.metric('Credit limit (approx. INR)', inr(customer['LIMIT_BAL']))
+    b.metric('Latest statement bill (approx. INR)', inr(customer['BILL_AMT1']))
     st.caption(f'Latest bill-to-limit ratio: {max(customer["BILL_AMT1"], 0) / customer["LIMIT_BAL"]:.1%}. This is not a verified current outstanding balance.')
     show_history(customer)
     account_key = (str(customer['ID']), int(selected_index))
@@ -287,7 +319,10 @@ def show_manual_entry(low_threshold):
         st.warning('Complete every month’s repayment code, bill, and paid amount, then calculate again.')
         return
     if submitted:
-        st.session_state.manual_customer = customer
+        st.session_state.manual_customer = {
+            name: value if name.startswith('PAY_') else value / INR_PER_TWD
+            for name, value in customer.items()}
+        customer = st.session_state.manual_customer
         probability = float(score(pd.DataFrame([customer]))[0])
         priority = zone([probability], low_threshold, threshold)[0]
         record_dashboard(pd.DataFrame([customer]), [probability], [priority])
@@ -324,7 +359,7 @@ def show_customer_result(customer, low_threshold, include_history=True):
         a.markdown(f'<span class="priority-badge {badge}">{priority}</span>',
                    unsafe_allow_html=True)
         b.metric('Next-month default estimate', f'{probability:.1%}')
-        c.metric('Estimated exposure loss', f'{expected_loss(probability, customer["LIMIT_BAL"]):,.0f} TWD')
+        c.metric('Estimated exposure loss (approx. INR)', inr(expected_loss(probability, customer['LIMIT_BAL'])))
     st.caption('This is a risk estimate from historical data. An officer makes the lending decision.')
     st.write(f'Model classification at the saved {threshold:.0%} review cutoff: '
              f'**{"Default flagged" if probability >= threshold else "Not flagged"}**. '
@@ -350,7 +385,7 @@ def show_customer_result(customer, low_threshold, include_history=True):
     with st.expander('Assumed cost calculation'):
         st.write(f'If a default is missed: {probability * cost_fn:,.0f} cost units. '
                  f'If a non-default is flagged: {(1 - probability) * cost_fp:,.0f} cost units.')
-        st.caption('Expected loss is in Taiwan dollars; cost-matrix values are assumed cost units on a different scale.')
+        st.caption('Expected loss is shown in approximate INR; cost-matrix values are hypothetical units on a different scale.')
         st.caption('Illustrative costs only; they are not bank charges or a decision rule for this individual.')
 
 
@@ -371,8 +406,8 @@ def show_history(customer, expanded=False):
     for month in range(1, 7):
         rows.append({'Month': f'{month} (most recent)' if month == 1 else str(month),
                      'Repayment code': int(customer[f'PAY_{month}']),
-                     'Bill (TWD)': float(customer[f'BILL_AMT{month}']),
-                     'Paid (TWD)': float(customer[f'PAY_AMT{month}'])})
+                     'Bill (approx. INR)': round(float(customer[f'BILL_AMT{month}']) * INR_PER_TWD, 2),
+                     'Paid (approx. INR)': round(float(customer[f'PAY_AMT{month}']) * INR_PER_TWD, 2)})
     with st.expander('Verify six-month account history', expanded=expanded):
         st.dataframe(pd.DataFrame(rows), hide_index=True, width='stretch')
 
@@ -396,6 +431,7 @@ def show_batch(low_threshold):
     """Validate, score, and download an uploaded CSV without saving it."""
     st.title('Review a customer file')
     st.warning('Educational demo: upload anonymized sample data only, not real customer records.')
+    currency_note()
     choices = {'10 accounts': 'bank_officer_small.csv',
                '30 accounts': 'bank_officer_upload.csv',
                '500 accounts': 'bank_officer_large.csv'}
@@ -409,7 +445,7 @@ def show_batch(low_threshold):
         download_template()
     st.caption(f'The selected file contains {size} from historical UCI records. Download it, then upload it below.')
     upload = st.file_uploader('Upload a CSV with the required six-month columns', type='csv')
-    st.caption('The blank template has every required heading. ID helps identify rows but is not used in scoring.')
+    st.caption('The blank template has every required heading. Enter CSV money values in the original TWD scale. ID helps identify rows but is not used in scoring.')
     if upload is None:
         return
     data = read_upload(upload)
@@ -438,7 +474,7 @@ def display_batch_results(data, low_threshold, file_id):
     a.metric('Accounts in file', f'{len(data):,}')
     b.metric('Priority reviews', f"{(data['review_priority'] == 'Priority review').sum():,}")
     c.metric('Average default estimate', f"{data['default_probability'].mean():.1%}")
-    d.metric('Estimated total loss', f"{data['expected_loss'].sum():,.0f} TWD")
+    d.metric('Estimated total loss (approx. INR)', inr(data['expected_loss'].sum()))
     show_portfolio_breakdown(data)
     if st.button('Save these results to session history', key=f'save_batch_{file_id}'):
         accounts = data['ID'].astype(str) if 'ID' in data else data['CSV row'].map(lambda n: f'CSV row {n}')
@@ -458,21 +494,24 @@ def display_batch_results(data, low_threshold, file_id):
     visible['Default estimate (%)'] = visible['default_probability'] * 100
     st.caption(f'{len(visible):,} accounts shown, ordered by estimated loss. Select a row to see its six-month history.')
     columns = ['CSV row'] + (['ID'] if 'ID' in data else [])
-    columns += ['review_priority', 'Default estimate (%)', 'expected_loss']
+    columns += ['review_priority', 'Default estimate (%)', 'Estimated loss (approx. INR)']
     ordered = visible.sort_values('expected_loss', ascending=False)
+    ordered['Estimated loss (approx. INR)'] = ordered['expected_loss'] * INR_PER_TWD
     selected = st.dataframe(ordered[columns].style.map(priority_style, subset=['review_priority']),
                  hide_index=True, width='stretch', key=f'batch_queue_{file_id}_{group}_{search}',
                  on_select='rerun', selection_mode='single-row',
                  column_config={
                      'review_priority': st.column_config.TextColumn('Review priority'),
                      'Default estimate (%)': st.column_config.NumberColumn(format='%.1f'),
-                     'expected_loss': st.column_config.NumberColumn('Estimated loss (TWD)', format='%.0f')})
+                     'Estimated loss (approx. INR)': st.column_config.NumberColumn(format='₹%.0f')})
     if selected.selection.rows:
         customer = ordered.iloc[selected.selection.rows[0]]
         st.subheader(f'Six-month history · CSV row {int(customer["CSV row"])}')
         show_history(customer.to_dict(), expanded=True)
     show_priority_legend(low_threshold)
-    st.download_button('Download scored CSV', data.to_csv(index=False), 'scored_customers.csv', 'text/csv')
+    export = data.drop(columns='expected_loss').copy()
+    export['estimated_loss_inr_approx'] = data['expected_loss'] * INR_PER_TWD
+    st.download_button('Download scored CSV', export.to_csv(index=False), 'scored_customers.csv', 'text/csv')
 
 
 def save_history_rows(rows, source):
@@ -596,7 +635,7 @@ def show_policy_details(cost_fp, cost_fn, theoretical):
         st.table(matrix)
         st.write(f'Theoretical break-even cutoff: {cost_fp:,} / ({cost_fp:,} + {cost_fn:,}) = **{theoretical:.1%}**.')
         st.caption('This theoretical rule assumes well-calibrated probabilities; the chart uses measured validation cost.')
-        st.caption('Expected loss is in Taiwan dollars; cost-matrix values are assumed cost units on a different scale.')
+        st.caption('Displayed expected loss is approximate INR; cost-matrix values are hypothetical units on a different scale.')
         sensitivity = sensitivity_table(labels, probabilities, cost_fp)
         st.write('Best measured cutoff when the missed-default cost changes relative to the false-alarm cost:')
         st.line_chart(sensitivity.set_index('FN_to_FP_ratio')['best_threshold'])

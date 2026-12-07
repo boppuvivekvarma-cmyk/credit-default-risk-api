@@ -46,14 +46,16 @@ def test_overview_empty_and_populated_render():
     app = AppTest.from_file(Path(__file__).resolve().parents[1] / 'app.py', default_timeout=60).run()
     assert app.sidebar.radio[0].value == 'Overview Dashboard'
     assert not app.exception
-    assert [metric.value for metric in app.metric[:6]] == ['0', '0', '0', '0', '0', 'N/A']
+    assert sum('kpi-number">0<' in item.value for item in app.markdown) == 5
+    assert any('kpi-number">N/A<' in item.value for item in app.markdown)
     app.session_state.dashboard_records = {
         'id:0012': {'account': 'ANON1', 'default_probability': .3,
                     'risk_category': 'High risk', 'review_priority': 'Priority review',
                     'prediction': 'Default flagged', 'analyzed_at': '2026-12-07T10:00:00'}}
     app.run()
     assert not app.exception
-    assert [metric.value for metric in app.metric[:6]] == ['1', '1', '0', '0', '1', 'N/A']
+    assert sum('kpi-number">1<' in item.value for item in app.markdown) == 3
+    assert any('kpi-number">N/A<' in item.value for item in app.markdown)
 
 
 def test_invalid_uploads_cannot_enter_dashboard():

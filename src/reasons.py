@@ -2,6 +2,7 @@
 import pandas as pd
 
 from src.features import FEATURE_COLUMNS, add_features
+from src.settings import INR_PER_TWD
 
 
 def feature_label(name, value):
@@ -15,13 +16,13 @@ def feature_label(name, value):
     if name == 'avg_payment_ratio':
         return f'Total payments were {value:.0%} of positive total bills'
     if name == 'LIMIT_BAL':
-        return f'Recorded credit limit was {value:,.0f}'
+        return f'Recorded credit limit was approximately ₹{value * INR_PER_TWD:,.0f}'
     month = name.split('T')[-1] if name.startswith(('BILL_AMT', 'PAY_AMT')) else name.split('_')[-1]
     if name.startswith('PAY_'):
         status = f'{int(value)} months delayed' if value > 0 else 'current or no delay'
         return f'Month {month} repayment was {status}'
     kind = 'repayment status' if name.startswith('PAY_') else 'bill' if name.startswith('BILL_') else 'payment'
-    return f'Month {month} {kind} was {value:,.0f}'
+    return f'Month {month} {kind} was approximately ₹{value * INR_PER_TWD:,.0f}'
 
 
 def reason_group(name):

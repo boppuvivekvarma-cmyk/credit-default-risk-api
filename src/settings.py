@@ -14,3 +14,6 @@ COST_FALSE_NEGATIVE = 50_000
 # Simplified teaching assumption: exposure equals the recorded credit limit.
 LOSS_GIVEN_DEFAULT = 0.60
 
+# Display conversion only. Fixed 7 Dec 2026 reference; not a live FX feed.
+INR_PER_TWD = 2.81
+
