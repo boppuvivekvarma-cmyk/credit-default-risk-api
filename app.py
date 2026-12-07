@@ -11,6 +11,7 @@ import streamlit as st
 from src.cost import (best_threshold, counts, expected_loss, low_cutoff_for_capacity,
                       score_batch, sensitivity_table, threshold_table, zone)
 from src.data_prep import MODEL_COLUMNS, lookup_account, read_customer_csv
+from src.dashboard import add_predictions, dashboard_counts, dashboard_frame
 from src.reasons import explain_customer
 from src.settings import MODEL_FILE
 
@@ -66,59 +67,86 @@ def show_probability_meter(probability, priority):
 
 
 def show_overview():
-    """Offer the officer a clear path into the three review tasks."""
+    """Show session prediction totals before the three review tasks."""
     st.caption('CREDIT OPERATIONS  /  EDUCATIONAL DEMONSTRATION')
-    st.title('Account risk review')
-    st.write('Start with an anonymized account export. The review priority helps direct attention; it does not decide credit eligibility.')
+    st.title('Credit risk overview')
+    st.caption('Current browser session · anonymized demonstration records · no connected bank portfolio')
+    records = st.session_state.get('dashboard_records', {})
+    totals = dashboard_counts(records)
+    cards = [('Accounts analyzed', totals['total']), ('High risk', totals['high']),
+             ('Medium risk', totals['medium']), ('Low risk', totals['low']),
+             ('Predicted defaults', totals['defaults']), ('Portfolio exposure', 'N/A')]
+    for start in (0, 3):
+        for column, (label, value) in zip(st.columns(3), cards[start:start + 3]):
+            with column.container(border=True):
+                st.metric(label, f'{value:,}' if isinstance(value, int) else value)
+    st.caption(f'Predicted defaults means probabilities at or above the saved {threshold:.0%} review cutoff. '
+               'Risk bands use the review-priority cutoffs. Neither is a lending decision.')
+    st.caption('Outstanding loan balance is absent from this dataset, so portfolio, high-risk, and predicted-default exposure are N/A. Credit limit and statement bills are different measures.')
+    show_dashboard_analytics(dashboard_frame(records))
     st.subheader('Choose your task')
-    batch, single = st.columns(2)
-    with batch:
-        with st.container(border=True):
-            st.markdown('#### Review a file')
-            st.write('Upload several accounts, filter the priority queue, and download the scored file.')
-            st.button('Review a file', type='primary', on_click=go_to, args=('Review a file',))
-    with single:
-        with st.container(border=True):
-            st.markdown('#### Review one account')
-            st.write('Upload one account row or enter its six-month history manually.')
-            st.button('Review one account', on_click=go_to, args=('Review one account',))
-    if 'latest_batch' in st.session_state:
-        show_dashboard(st.session_state.latest_batch)
-    if st.session_state.get('analyzed_accounts'):
-        show_search_dashboard()
-    st.caption('No bank database is connected. Uploaded rows are processed in memory. Saved results stay in this browser session only.')
+    tasks = [('Review a file', 'Upload a customer CSV, filter the queue, and download scored results.'),
+             ('Review one account', 'Find an account by ID, upload one row, or enter six months manually.'),
+             ('Review policy', 'Explore assumed costs and the review threshold.')]
+    for column, (name, description) in zip(st.columns(3), tasks):
+        with column.container(border=True):
+            st.markdown(f'#### {name}')
+            st.write(description)
+            st.button(name, key=f'overview_{name}', on_click=go_to, args=(name,),
+                      width='stretch')
+    st.caption('Results exist only during this browser session. Upload anonymized demonstration data only.')
 
 
-def show_dashboard(data):
-    """Summarize only the most recently scored upload in this session."""
-    st.subheader('Latest uploaded file')
-    a, b, c, d = st.columns(4)
-    a.metric('Applications reviewed', f'{len(data):,}')
-    b.metric('Flagged for priority review', f"{(data.review_priority == 'Priority review').sum():,}")
-    c.metric('Average default estimate', f'{data.default_probability.mean():.1%}')
-    d.metric('Estimated defaults', f'{data.default_probability.sum():.1f}')
-    st.caption('Estimated defaults is the sum of model probabilities, not a known count of future defaults. This summary covers one uploaded file, not a bank portfolio.')
-    show_portfolio_breakdown(data)
+def show_dashboard_analytics(data):
+    """Draw count distributions and the latest anonymized results."""
+    if data.empty:
+        st.info('No accounts analyzed yet. Review one account or upload a file to populate this dashboard.')
+        return
+    colours = {'High risk': '#B65A54', 'Medium risk': '#B98A35', 'Low risk': '#3D8060'}
+    left, right = st.columns(2)
+    risk = data.risk_category.value_counts().reindex(colours, fill_value=0)
+    with left:
+        st.subheader('Risk distribution')
+        fig, axis = plt.subplots(figsize=(5, 3))
+        axis.pie(risk, labels=[f'{name}: {count} ({count / len(data):.0%})'
+                                   for name, count in risk.items()],
+                 colors=list(colours.values()), wedgeprops={'width': .42}, startangle=90)
+        axis.axis('equal')
+        st.pyplot(fig, width='stretch')
+        plt.close(fig)
+    with right:
+        st.subheader('Predicted outcomes')
+        outcome = data.prediction.value_counts().reindex(['Default flagged', 'Not flagged'], fill_value=0)
+        fig, axis = plt.subplots(figsize=(5, 3))
+        bars = axis.barh(outcome.index, outcome.values, color=['#B65A54', '#3D8060'])
+        axis.bar_label(bars, labels=[f'{count} ({count / len(data):.0%})' for count in outcome])
+        axis.set_xlim(0, max(outcome) * 1.25 + 1)
+        axis.set_xlabel('Accounts')
+        fig.tight_layout()
+        st.pyplot(fig, width='stretch')
+        plt.close(fig)
+    st.subheader('Portfolio exposure')
+    exposure_columns = st.columns(3)
+    for column, label in zip(exposure_columns, ('Total outstanding exposure',
+                                                'High-risk exposure',
+                                                'Predicted-default exposure')):
+        column.metric(label, 'N/A')
+    st.info('The uploaded records contain credit limits and statement bills, but no verified outstanding loan balance. An exposure chart cannot be calculated reliably.')
+    st.subheader('Recently analyzed accounts')
+    recent = data.sort_values('analyzed_at', ascending=False).head(10).copy()
+    recent['Default probability (%)'] = recent.default_probability * 100
+    st.dataframe(recent[['account', 'Default probability (%)', 'risk_category',
+                         'prediction', 'review_priority']], hide_index=True, width='stretch',
+                 column_config={'account': 'Anonymized account ID',
+                                'Default probability (%)': st.column_config.NumberColumn(format='%.1f')})
 
 
-def show_search_dashboard():
-    """Show unique ID searches analyzed in this browser session."""
-    records = pd.DataFrame(st.session_state.analyzed_accounts.values())
-    st.subheader('Accounts analyzed by ID this session')
-    a, b, c = st.columns(3)
-    a.metric('Unique accounts', f'{len(records):,}')
-    b.metric('High-risk band', f"{(records.review_priority == 'Priority review').sum():,}")
-    c.metric('Average default estimate', f'{records.default_probability.mean():.1%}')
-    st.caption('Each ID is counted once. Re-analysis updates its latest result. These are uploaded demo records, not a live bank portfolio.')
-    distribution = records.review_priority.value_counts().reindex(
-        ['Routine review', 'Manual review', 'Priority review'], fill_value=0)
-    st.bar_chart(distribution.rename('Accounts'), horizontal=True)
-    recent = records.sort_values('analyzed_at', ascending=False).head(10).copy()
-    recent['Default estimate (%)'] = recent.default_probability * 100
-    st.write('Recent analyses')
-    st.dataframe(recent[['analyzed_at', 'customer_id', 'Default estimate (%)', 'review_priority']],
-                 hide_index=True, width='stretch', column_config={
-                     'Default estimate (%)': st.column_config.NumberColumn(format='%.1f')})
+def record_dashboard(customers, probabilities, priorities):
+    """Merge successful scores into the current session's central collection."""
+    previous = st.session_state.get('dashboard_records', {})
+    st.session_state.dashboard_records = add_predictions(
+        previous, customers, probabilities, priorities, threshold,
+        datetime.now().astimezone().isoformat(timespec='microseconds'))
 
 
 def go_to(page):
@@ -166,6 +194,11 @@ def show_single(low_threshold):
         if len(data) != 1:
             st.error('This page accepts exactly one account. Use Review a file for multiple rows.')
             return
+        if st.session_state.get('single_recorded_file') != upload.file_id:
+            probability = float(score(data)[0])
+            priority = zone([probability], low_threshold, threshold)[0]
+            record_dashboard(data, [probability], [priority])
+            st.session_state.single_recorded_file = upload.file_id
         show_customer_result(data.iloc[0].to_dict(), low_threshold)
         return
     show_manual_entry(low_threshold)
@@ -236,12 +269,7 @@ def show_customer_search(low_threshold):
     if st.button('Analyze Credit Risk'):
         probability = float(score(pd.DataFrame([customer]))[0])
         priority = zone([probability], low_threshold, threshold)[0]
-        records = st.session_state.get('analyzed_accounts', {})
-        records[str(customer['ID'])] = {'analyzed_at': datetime.now().astimezone().isoformat(timespec='seconds'),
-                                       'customer_id': str(customer['ID']),
-                                       'default_probability': probability,
-                                       'review_priority': priority}
-        st.session_state.analyzed_accounts = records
+        record_dashboard(pd.DataFrame([customer]), [probability], [priority])
         st.session_state.search_analyzed_key = account_key
     if st.session_state.get('search_analyzed_key') == account_key:
         show_customer_result(customer, low_threshold, include_history=False)
@@ -260,6 +288,9 @@ def show_manual_entry(low_threshold):
         return
     if submitted:
         st.session_state.manual_customer = customer
+        probability = float(score(pd.DataFrame([customer]))[0])
+        priority = zone([probability], low_threshold, threshold)[0]
+        record_dashboard(pd.DataFrame([customer]), [probability], [priority])
     if 'manual_customer' in st.session_state:
         show_customer_result(st.session_state.manual_customer, low_threshold)
 
@@ -399,6 +430,7 @@ def display_batch_results(data, low_threshold, file_id):
         low_threshold = low_cutoff_for_capacity(data['default_probability'], threshold, capacity)
         data['review_priority'] = zone(data['default_probability'], low_threshold, threshold)
         st.caption('This keeps manual reviews within the team’s capacity. It is a workload limit, not a cost-optimal rule.')
+    record_dashboard(data, data['default_probability'], data['review_priority'])
     workload = data['review_priority'].value_counts()
     st.write('Workload: ' + ' · '.join(
         f'{name}: {workload.get(name, 0)}' for name in ('Routine review', 'Manual review', 'Priority review')))
@@ -408,7 +440,6 @@ def display_batch_results(data, low_threshold, file_id):
     c.metric('Average default estimate', f"{data['default_probability'].mean():.1%}")
     d.metric('Estimated total loss', f"{data['expected_loss'].sum():,.0f} TWD")
     show_portfolio_breakdown(data)
-    st.session_state.latest_batch = data[['PAY_1', 'default_probability', 'review_priority']].copy()
     if st.button('Save these results to session history', key=f'save_batch_{file_id}'):
         accounts = data['ID'].astype(str) if 'ID' in data else data['CSV row'].map(lambda n: f'CSV row {n}')
         history_rows = data[['default_probability', 'review_priority']].copy()
@@ -588,14 +619,15 @@ def show_cost_chart(table, optimal, chosen, theoretical):
 
 st.sidebar.caption('CREDIT OPERATIONS')
 st.sidebar.title('Review workspace')
-page = st.sidebar.radio('Workspace', ['Overview', 'Review one account', 'Review a file',
-                                      'Prediction history', 'Financial assistant', 'Review policy'], key='page')
+page = st.sidebar.radio('Workspace', ['Overview Dashboard', 'Review one account', 'Review a file',
+                                      'Review policy', 'Review settings', 'Prediction history',
+                                      'Financial assistant'], key='page')
 with st.sidebar.expander('Review settings'):
     low = st.slider('Routine review cutoff', 0.0, float(threshold),
                     float(round(threshold / 2, 2)), 0.01)
     st.caption('This changes the routine/manual split only. It does not change the saved model or lending decisions.')
 st.sidebar.caption('Educational demonstration · CSV uploads only')
-if page == 'Overview':
+if page == 'Overview Dashboard':
     show_overview()
 elif page == 'Review one account':
     show_single(low)
@@ -605,6 +637,11 @@ elif page == 'Prediction history':
     show_prediction_history()
 elif page == 'Financial assistant':
     show_assistant()
+elif page == 'Review settings':
+    st.title('Review settings')
+    st.write(f'Routine review cutoff: **{low:.0%}**. Adjust it in the sidebar.')
+    show_priority_legend(low)
+    st.caption('This setting applies to the current browser session and changes only the routine/manual split.')
 else:
     show_simulator()
 st.divider()
