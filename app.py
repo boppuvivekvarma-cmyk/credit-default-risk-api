@@ -50,9 +50,11 @@ def score(frame):
     return model.predict_proba(frame[MODEL_COLUMNS])[:, 1]
 
 
-def sample_csv_in_inr(path):
+def sample_csv_in_inr(path, count=None):
     """Offer practice data in the same currency expected from uploads."""
     sample = read_customer_csv(path)
+    if count is not None:
+        sample = sample.head(count).copy()
     sample[MONEY_COLUMNS] = (sample[MONEY_COLUMNS] * INR_PER_TWD).round(2)
     return sample.to_csv(index=False)
 
@@ -470,18 +472,21 @@ def show_batch(low_threshold):
     st.title('Review a customer file')
     st.warning('Educational demo: upload anonymized sample data only, not real customer records.')
     currency_note()
-    choices = {'10 accounts': 'bank_officer_small.csv',
-               '30 accounts': 'bank_officer_upload.csv',
-               '500 accounts': 'bank_officer_large.csv'}
-    size = st.selectbox('Choose a practice file', list(choices), index=1)
-    sample_file = Path(__file__).parent / 'examples' / choices[size]
+    sample_file = Path(__file__).parent / 'examples' / 'bank_officer_large.csv'
+    available = 500
+    size = st.selectbox('Number of sample accounts',
+                        ['10', '30', '50', '100', '250', '500', 'Custom'], index=1)
+    count = (st.number_input('Enter a sample size', min_value=1, max_value=available,
+                             value=30, step=1) if size == 'Custom' else int(size))
     sample_column, template_column = st.columns(2)
     with sample_column:
-        st.download_button('Download filled sample CSV', sample_csv_in_inr(sample_file),
-                           sample_file.name, 'text/csv')
+        st.download_button(f'Download sample CSV ({count} accounts)',
+                           sample_csv_in_inr(sample_file, count),
+                           f'credit_review_sample_{count}.csv', 'text/csv')
     with template_column:
         download_template()
-    st.caption(f'The selected file contains {size} from historical UCI records. Download it, then upload it below.')
+    st.caption(f'This downloads {count} historical UCI sample rows from the 500 available here. '
+               'They are teaching examples, not live customer records. Upload the file below to score it.')
     upload = st.file_uploader('Upload a CSV with the required six-month columns', type='csv')
     st.caption('The blank template has every required heading. Enter CSV money values in INR. ID helps identify rows but is not used in scoring.')
     if upload is None:

@@ -26,7 +26,8 @@ def setting(name):
 
 
 def configured():
-    return bool(setting('MYSQL_URL') or setting('MYSQL_HOST'))
+    return bool(setting('MYSQL_URL') or all(setting(name) for name in
+                ('MYSQL_HOST', 'MYSQL_USER', 'MYSQL_PASSWORD', 'MYSQL_DATABASE')))
 
 
 def private_ref(value):

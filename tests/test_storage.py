@@ -55,5 +55,6 @@ def test_mysql_writes_anonymized_scores(monkeypatch):
 
 def test_mysql_requires_private_hash_secret(monkeypatch):
     monkeypatch.delenv('ACCOUNT_HASH_SECRET', raising=False)
+    monkeypatch.setattr(storage, 'setting', lambda name: None)
     with pytest.raises(ValueError, match='ACCOUNT_HASH_SECRET'):
         storage.private_ref('id:0012')
