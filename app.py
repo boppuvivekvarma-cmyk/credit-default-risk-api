@@ -200,12 +200,16 @@ def customer_inputs():
     st.info('For each month, choose paid on time, a revolving balance with no recorded delay, or how many months late the payment was.')
     repayment_choices = {repayment_label(code): code for code in [-1] + list(range(0, 9))}
     for month in range(1, 7):
+        st.markdown(f'**Month {month}{" · most recent" if month == 1 else ""}**')
         columns = st.columns(3)
-        selected = columns[0].selectbox(f'Month {month} repayment status',
-                                         ['Choose a status'] + list(repayment_choices))
+        selected = columns[0].selectbox('Repayment status',
+                                         ['Choose a status'] + list(repayment_choices),
+                                         key=f'repayment_status_{month}')
         values[f'PAY_{month}'] = repayment_choices.get(selected)
-        values[f'BILL_AMT{month}'] = columns[1].number_input(f'Month {month} bill (INR)', value=None)
-        values[f'PAY_AMT{month}'] = columns[2].number_input(f'Month {month} paid (INR)', min_value=0.0, value=None)
+        values[f'BILL_AMT{month}'] = columns[1].number_input('Bill (INR)', value=None,
+                                                               key=f'bill_{month}')
+        values[f'PAY_AMT{month}'] = columns[2].number_input('Paid (INR)', min_value=0.0,
+                                                              value=None, key=f'paid_{month}')
     return values
 
 
