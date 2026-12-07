@@ -1,8 +1,6 @@
 services:
   - type: web
-    runtime: python
-    name: credit-default-risk-api-vivek
+    runtime: docker
+    name: credit-default-risk-app
     plan: free
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health

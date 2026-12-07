@@ -1,0 +1,15 @@
+*
+!Dockerfile
+!requirements.txt
+!main.py
+!static
+!static/**
+!examples
+!examples/bank_officer_upload.csv
+!examples/bank_officer_single.csv
+!examples/bank_officer_small.csv
+!examples/bank_officer_large.csv
+!src
+!src/**
+!models
+!models/credit_risk.joblib
