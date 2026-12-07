@@ -177,6 +177,17 @@ $env:ACCOUNT_HASH_SECRET = 'replace-with-a-long-random-private-string'
 python -m streamlit run app.py
 ```
 
+For local testing, you can instead create the Git-ignored file `.streamlit/secrets.toml` with the following values. Replace the password with the one that succeeds in a fresh MySQL Workbench login; do not post it in chat or commit this file:
+
+```toml
+MYSQL_HOST = "127.0.0.1"
+MYSQL_PORT = 3306
+MYSQL_USER = "root"
+MYSQL_PASSWORD = "your-working-password"
+MYSQL_DATABASE = "credit_risk_demo"
+ACCOUNT_HASH_SECRET = "replace-with-a-long-random-private-string"
+```
+
 Use a dedicated MySQL user with privileges on this database only. URL-encode special characters in its password. Keep both settings out of Git. On startup the app creates `scored_accounts` and `prediction_history`. A successful analysis inserts or updates one score summary per account; clicking **Save result to history** adds a historical entry. The Overview and Prediction history pages read their values from MySQL. The database stores keyed hashes and score metadata, not uploaded CSV rows or raw customer IDs. Score changes can be checked with `SELECT * FROM scored_accounts ORDER BY analyzed_at DESC LIMIT 10;` and saved history with `SELECT * FROM prediction_history ORDER BY history_id DESC LIMIT 10;`. The public, unauthenticated demo must only receive anonymized sample data. Local MySQL on a laptop is not reachable from the Render service; the live app needs a separately hosted MySQL database and these two environment variables configured in Render. Do not expose your laptop's MySQL port to the internet for this demo.
 
 The free Render service can take roughly 30–60 seconds to respond after sleeping. Open it a few minutes before a presentation.

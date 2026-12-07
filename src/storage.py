@@ -4,20 +4,33 @@ Set MYSQL_URL=mysql+pymysql://user:password@host:3306/database.
 The database must exist; this module creates only its two application tables.
 """
 import os
+import tomllib
 from contextlib import contextmanager
 from hashlib import sha256
 import hmac
+from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 import pandas as pd
 
 
+def setting(name):
+    """Read server environment first, then a local Git-ignored Streamlit secret."""
+    value = os.getenv(name)
+    if value:
+        return value
+    path = Path(__file__).resolve().parents[1] / '.streamlit' / 'secrets.toml'
+    if path.is_file():
+        return tomllib.loads(path.read_text(encoding='utf-8')).get(name)
+    return None
+
+
 def configured():
-    return bool(os.getenv('MYSQL_URL'))
+    return bool(setting('MYSQL_URL') or setting('MYSQL_HOST'))
 
 
 def private_ref(value):
-    secret = os.getenv('ACCOUNT_HASH_SECRET')
+    secret = setting('ACCOUNT_HASH_SECRET')
     if not secret or len(secret) < 16:
         raise ValueError('Set ACCOUNT_HASH_SECRET to a private random value of at least 16 characters.')
     return hmac.new(secret.encode('utf-8'), value.encode('utf-8'), sha256).hexdigest()
@@ -27,13 +40,20 @@ def private_ref(value):
 def connection():
     import pymysql
 
-    url = urlparse(os.environ['MYSQL_URL'])
-    if url.scheme not in ('mysql', 'mysql+pymysql') or not url.hostname or not url.path.strip('/'):
-        raise ValueError('MYSQL_URL must include a MySQL host and database name.')
-    conn = pymysql.connect(host=url.hostname, port=url.port or 3306,
-                           user=unquote(url.username or ''),
-                           password=unquote(url.password or ''),
-                           database=unquote(url.path.lstrip('/')),
+    if setting('MYSQL_URL'):
+        url = urlparse(setting('MYSQL_URL'))
+        if url.scheme not in ('mysql', 'mysql+pymysql') or not url.hostname or not url.path.strip('/'):
+            raise ValueError('MYSQL_URL must include a MySQL host and database name.')
+        options = dict(host=url.hostname, port=url.port or 3306,
+                       user=unquote(url.username or ''), password=unquote(url.password or ''),
+                       database=unquote(url.path.lstrip('/')))
+    else:
+        options = dict(host=setting('MYSQL_HOST'), port=int(setting('MYSQL_PORT') or 3306),
+                       user=setting('MYSQL_USER'), password=setting('MYSQL_PASSWORD'),
+                       database=setting('MYSQL_DATABASE'))
+        if not all(options.values()):
+            raise ValueError('Set MYSQL_HOST, MYSQL_USER, MYSQL_PASSWORD and MYSQL_DATABASE.')
+    conn = pymysql.connect(**options,
                            charset='utf8mb4', connect_timeout=5, read_timeout=15,
                            write_timeout=15, autocommit=False)
     try:
