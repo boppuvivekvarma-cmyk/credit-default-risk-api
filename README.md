@@ -2,6 +2,8 @@
 
 An educational bank-officer review demo using a saved credit-default model, a FastAPI backend, and a plain HTML/CSS/JavaScript interface. The UCI Default of Credit Card Clients dataset is historical Taiwan credit-card data. **Use anonymized teaching records only.** This is not an official credit score or automated lending decision.
 
+Presentation guides: [ML review questions](docs/ML_REVIEW.md) and [web application architecture and questions](docs/WEB_APP_REVIEW.md).
+
 ## Run locally
 
 From the project folder with your Python environment active:

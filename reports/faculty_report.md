@@ -60,8 +60,8 @@ The app predicts with the saved Random Forest. Its plain-language points to chec
 
 ## Scope and viva limits
 
-- The repository's historical `api` name is outdated: the current deployment is Streamlit, with no public API endpoints.
-- The employee app has no bank database, authentication, or real customer feed. It scores anonymized CSV uploads in memory.
+- The employee interface uses plain HTML, CSS, and JavaScript with a FastAPI backend. The historical repository name still says `api`, and FastAPI endpoints are documented at `/docs`.
+- The demo can persist anonymized analyzed inputs and results to MySQL. It has no authentication, authorized bank feed, or real customer queue; only anonymized teaching records should be used.
 - The dataset is Taiwan credit-card data from 2005; amounts are in TWD. It does not validate an Indian bank's customers or lending policy.
 - Excluding demographic columns avoids direct use of them, but does **not** prove fairness. Group fairness and drift monitoring are not implemented.
 - `Dockerfile`, `.dockerignore`, and `render.yaml` package and deploy the app; they do not contain model logic. `requirements.txt` pins the versions used for the saved model.
