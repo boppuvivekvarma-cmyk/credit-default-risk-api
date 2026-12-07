@@ -16,6 +16,8 @@ Streamlit prints a local URL, usually `http://localhost:8501`. The training scri
 
 For a quick app demonstration, **Review one account** offers a filled one-row CSV and an exact Customer ID search in a CSV uploaded during the current browser session. Search finds the source `ID` without using it as a model input; leading zeros are preserved and duplicate IDs require choosing a CSV row. **Review a file** offers filled CSVs with 10, 30, or 500 rows; select a size, download it, and upload it on the same page. The four files in `examples/` contain anonymized UCI records with the 19 required inputs and source `ID`. They omit the known default outcome and demographic fields. These are historical Taiwan records, not bank customer data; the model calculates scores when a file is uploaded.
 
+The manual repayment selector presents **Paid on time**, **Revolving balance / no recorded delay**, and 1–8 months late. It omits the source `-2` status from manual entry to reduce confusion; that source code remains valid in uploaded historical CSVs. Internally, the manual choices map to `-1`, `0`, and `1`–`8` respectively. These statuses are not interchangeable, so the trained model and CSV validation retain their original codes.
+
 ## Files and flow
 
 ```text
@@ -146,7 +148,7 @@ The app’s manual form, CSV uploads, sample downloads, scored exports, and visi
 - `download_template`: offers the required CSV headings without invented account data.
 - `read_upload`: displays a clear error when a CSV cannot be read or validated.
 - `show_customer_result`: displays probability, review priority, estimated loss, and approximate reasons.
-- `show_latest_payment_what_if`: re-scores one copied account with its latest repayment code set to current.
+- `show_latest_payment_what_if`: re-scores one copied account with its latest repayment code set to paid on time.
 - `show_history`: displays the six source months for an officer to verify.
 - `show_portfolio_breakdown`: summarizes uploaded accounts by latest repayment status.
 - `show_batch`: reads and validates an uploaded CSV.

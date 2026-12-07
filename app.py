@@ -197,13 +197,27 @@ def customer_inputs():
                                           min_value=1.0, value=None)}
     st.caption('Enter rupee amounts here. The app converts them to the saved model’s training scale before prediction.')
     st.caption('Month 1 is most recent. Enter six months of statements from the same customer.')
-    st.info('Repayment code: -2 or -1 means no delay, 0 means current, and a positive number is months delayed.')
+    st.info('For each month, choose paid on time, a revolving balance with no recorded delay, or how many months late the payment was.')
+    repayment_choices = {repayment_label(code): code for code in [-1] + list(range(0, 9))}
     for month in range(1, 7):
         columns = st.columns(3)
-        values[f'PAY_{month}'] = columns[0].selectbox(f'Month {month} repayment code', list(range(-2, 9)), index=None)
+        selected = columns[0].selectbox(f'Month {month} repayment status',
+                                         ['Choose a status'] + list(repayment_choices))
+        values[f'PAY_{month}'] = repayment_choices.get(selected)
         values[f'BILL_AMT{month}'] = columns[1].number_input(f'Month {month} bill (INR)', value=None)
         values[f'PAY_AMT{month}'] = columns[2].number_input(f'Month {month} paid (INR)', min_value=0.0, value=None)
     return values
+
+
+def repayment_label(code):
+    """Explain source repayment codes without changing the model values."""
+    if code == -2:
+        return 'No card spending recorded'
+    if code == -1:
+        return 'Paid on time'
+    if code == 0:
+        return 'Revolving balance / no recorded delay'
+    return f'{code} month{"s" if code != 1 else ""} late'
 
 
 def show_single(low_threshold):
@@ -401,9 +415,9 @@ def show_latest_payment_what_if(customer, probability):
     if customer['PAY_1'] <= 0:
         return
     changed = customer.copy()
-    changed['PAY_1'] = 0
+    changed['PAY_1'] = -1
     revised = float(score(pd.DataFrame([changed]))[0])
-    st.write(f'If the latest repayment were current: **{probability:.1%} → {revised:.1%}**')
+    st.write(f'If the latest repayment were paid on time: **{probability:.1%} → {revised:.1%}**')
     st.caption('An estimate from historical patterns, not a promise or a cause.')
 
 
@@ -412,7 +426,7 @@ def show_history(customer, expanded=False):
     rows = []
     for month in range(1, 7):
         rows.append({'Month': f'{month} (most recent)' if month == 1 else str(month),
-                     'Repayment code': int(customer[f'PAY_{month}']),
+                     'Repayment status': repayment_label(int(customer[f'PAY_{month}'])),
                      'Bill (approx. INR)': round(float(customer[f'BILL_AMT{month}']) * INR_PER_TWD, 2),
                      'Paid (approx. INR)': round(float(customer[f'PAY_AMT{month}']) * INR_PER_TWD, 2)})
     with st.expander('Verify six-month account history', expanded=expanded):

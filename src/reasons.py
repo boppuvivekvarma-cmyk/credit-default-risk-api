@@ -19,7 +19,10 @@ def feature_label(name, value):
         return f'Recorded credit limit was approximately ₹{value * INR_PER_TWD:,.0f}'
     month = name.split('T')[-1] if name.startswith(('BILL_AMT', 'PAY_AMT')) else name.split('_')[-1]
     if name.startswith('PAY_'):
-        status = f'{int(value)} months delayed' if value > 0 else 'current or no delay'
+        status = (f'{int(value)} months delayed' if value > 0 else
+                  'paid on time' if value == -1 else
+                  'no card spending recorded' if value == -2 else
+                  'a revolving balance with no recorded delay')
         return f'Month {month} repayment was {status}'
     kind = 'repayment status' if name.startswith('PAY_') else 'bill' if name.startswith('BILL_') else 'payment'
     return f'Month {month} {kind} was approximately ₹{value * INR_PER_TWD:,.0f}'

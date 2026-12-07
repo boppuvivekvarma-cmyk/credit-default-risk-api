@@ -66,3 +66,14 @@ def test_invalid_uploads_cannot_enter_dashboard():
         with pytest.raises((ValueError, TypeError)):
             read_customer_csv(StringIO(broken.to_csv(index=False)))
     assert dashboard_counts({})['total'] == 0
+
+
+def test_manual_repayment_choices_are_plain_language():
+    app = AppTest.from_file(Path(__file__).resolve().parents[1] / 'app.py', default_timeout=60).run()
+    app.sidebar.radio[0].set_value('Review one account').run()
+    app.radio[0].set_value('Enter details manually').run()
+    assert not app.exception
+    assert len([item for item in app.selectbox if 'repayment status' in item.label]) == 6
+    assert app.selectbox[0].options[:3] == [
+        'Choose a status', 'Paid on time', 'Revolving balance / no recorded delay']
+    assert all('-2' not in option for option in app.selectbox[0].options)
