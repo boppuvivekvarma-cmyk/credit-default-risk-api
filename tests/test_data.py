@@ -12,6 +12,7 @@ from src.cost import score_batch
 from src.data_prep import MODEL_COLUMNS, load_data, lookup_account, read_customer_csv, split_data
 from src.features import FEATURE_COLUMNS, add_features
 from src.settings import MODEL_FILE
+from src.settings import INR_PER_TWD
 
 
 def test_only_payment_history_is_used():
@@ -81,6 +82,18 @@ def test_one_row_upload_uses_saved_model():
     assert len(scored) == 1
     assert 0 <= scored['default_probability'].iloc[0] <= 1
     assert scored['review_priority'].iloc[0] in ('Routine review', 'Manual review', 'Priority review')
+
+
+def test_inr_csv_round_trip_keeps_prediction():
+    """The UI currency boundary must preserve the saved model's score."""
+    sample = read_customer_csv(Path('examples') / 'bank_officer_single.csv')
+    from src.data_prep import MONEY_COLUMNS
+    rupees = sample.copy()
+    rupees[MONEY_COLUMNS] = (rupees[MONEY_COLUMNS] * INR_PER_TWD).round(2)
+    restored = read_customer_csv(StringIO(rupees.to_csv(index=False)), amounts_in_inr=True)
+    model = joblib.load(MODEL_FILE)['model']
+    assert np.allclose(model.predict_proba(sample[MODEL_COLUMNS]),
+                       model.predict_proba(restored[MODEL_COLUMNS]), atol=1e-8)
 
 
 def test_shap_explanation_reconstructs_saved_model_probability():

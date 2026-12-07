@@ -4,11 +4,13 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 
 from src.settings import DATA_FILE, SEED
+from src.settings import INR_PER_TWD
 
 REPAYMENT = [f'PAY_{month}' for month in range(1, 7)]
 BILLS = [f'BILL_AMT{month}' for month in range(1, 7)]
 PAYMENTS = [f'PAY_AMT{month}' for month in range(1, 7)]
 MODEL_COLUMNS = ['LIMIT_BAL'] + REPAYMENT + BILLS + PAYMENTS
+MONEY_COLUMNS = ['LIMIT_BAL'] + BILLS + PAYMENTS
 
 
 def check_values(data, required, require_target):
@@ -44,9 +46,14 @@ def clean_data(frame, require_target=True):
     return data
 
 
-def read_customer_csv(upload):
-    """Read a customer CSV and reject files without account rows."""
-    data = clean_data(pd.read_csv(upload, dtype={'ID': 'string'}), require_target=False)
+def read_customer_csv(upload, amounts_in_inr=False):
+    """Read a customer CSV, converting INR inputs to model units when requested."""
+    frame = pd.read_csv(upload, dtype={'ID': 'string'})
+    if amounts_in_inr:
+        for column in MONEY_COLUMNS:
+            if column in frame:
+                frame[column] = pd.to_numeric(frame[column], errors='raise') / INR_PER_TWD
+    data = clean_data(frame, require_target=False)
     if data.empty:
         raise ValueError('The uploaded CSV has no account rows.')
     if 'ID' in data:

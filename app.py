@@ -10,7 +10,7 @@ import streamlit as st
 
 from src.cost import (best_threshold, counts, expected_loss, low_cutoff_for_capacity,
                       score_batch, sensitivity_table, threshold_table, zone)
-from src.data_prep import MODEL_COLUMNS, lookup_account, read_customer_csv
+from src.data_prep import MODEL_COLUMNS, MONEY_COLUMNS, lookup_account, read_customer_csv
 from src.dashboard import add_predictions, dashboard_counts, dashboard_frame
 from src.reasons import explain_customer
 from src.settings import INR_PER_TWD, MODEL_FILE
@@ -33,14 +33,21 @@ def inr(value):
 
 
 def currency_note():
-    st.caption('Approximate INR display: 1 TWD = ₹2.81 '
-               '([7 Dec 2026 reference](https://www.xe.com/en-us/currencyconverter/convert/?Amount=1&From=TWD&To=INR)). '
-               'UCI records and uploaded CSV model fields remain in TWD; this is not a live exchange rate.')
+    st.caption('Enter and upload money amounts in INR. Displayed rupee values use a fixed '
+               '[7 Dec 2026 reference rate](https://www.xe.com/en-us/currencyconverter/convert/?Amount=1&From=TWD&To=INR); '
+               'they are approximate, not live exchange values.')
 
 
 def score(frame):
     """Use the same saved pipeline for one record or a batch."""
     return model.predict_proba(frame[MODEL_COLUMNS])[:, 1]
+
+
+def sample_csv_in_inr(path):
+    """Offer practice data in the same currency expected from uploads."""
+    sample = read_customer_csv(path)
+    sample[MONEY_COLUMNS] = (sample[MONEY_COLUMNS] * INR_PER_TWD).round(2)
+    return sample.to_csv(index=False)
 
 
 @st.cache_resource
@@ -126,14 +133,14 @@ def show_dashboard_analytics(data):
     with left:
         with st.container(border=True):
             st.markdown('<div class="overview-panel-title">Risk distribution</div><div class="overview-panel-subtitle">Accounts by review band</div>', unsafe_allow_html=True)
-            fig, axis = plt.subplots(figsize=(5, 3), facecolor='#0d1210')
+            fig, axis = plt.subplots(figsize=(5, 3), facecolor='#ffffff')
             active = risk[risk > 0]
             wedges, _ = axis.pie(active.values, colors=[colours[name] for name in active.index],
-                                  wedgeprops={'width': .37, 'edgecolor': '#0d1210'}, startangle=90)
+                                  wedgeprops={'width': .37, 'edgecolor': '#ffffff'}, startangle=90)
             axis.legend(wedges, [f'{name} · {count:,} ({count / len(data):.0%})'
                                  for name, count in active.items()], loc='lower center',
                         bbox_to_anchor=(.5, -.12), ncol=3, frameon=False,
-                        labelcolor='#dce9df', fontsize=8)
+                        labelcolor='#33483b', fontsize=8)
             axis.axis('equal')
             st.pyplot(fig, width='stretch')
             plt.close(fig)
@@ -141,14 +148,14 @@ def show_dashboard_analytics(data):
         with st.container(border=True):
             st.markdown('<div class="overview-panel-title">Predicted defaults</div><div class="overview-panel-subtitle">Flagged versus not flagged at the saved cutoff</div>', unsafe_allow_html=True)
             outcome = data.prediction.value_counts().reindex(['Default flagged', 'Not flagged'], fill_value=0)
-            fig, axis = plt.subplots(figsize=(5, 3), facecolor='#0d1210')
-            axis.set_facecolor('#0d1210')
+            fig, axis = plt.subplots(figsize=(5, 3), facecolor='#ffffff')
+            axis.set_facecolor('#ffffff')
             bars = axis.bar(outcome.index, outcome.values, color=['#C95E56', '#426DB0'], width=.55)
             axis.bar_label(bars, labels=[f'{count:,} ({count / len(data):.0%})' for count in outcome],
-                           color='#e6eee8', padding=5)
+                           color='#33483b', padding=5)
             axis.set_ylim(0, max(outcome) * 1.3 + 1)
-            axis.tick_params(colors='#c4d2c8', labelsize=8)
-            axis.yaxis.grid(True, color='#26342c', linestyle=':', alpha=.8)
+            axis.tick_params(colors='#4b5f52', labelsize=8)
+            axis.yaxis.grid(True, color='#d8e1db', linestyle=':', alpha=.8)
             axis.set_axisbelow(True)
             for spine in axis.spines.values():
                 spine.set_visible(False)
@@ -188,7 +195,7 @@ def customer_inputs():
     """Collect only the 19 fields used by the final model."""
     values = {'LIMIT_BAL': st.number_input('Credit limit (INR) — required',
                                           min_value=1.0, value=None)}
-    st.caption('Enter rupee amounts here. They are converted to the model’s TWD scale before prediction.')
+    st.caption('Enter rupee amounts here. The app converts them to the saved model’s training scale before prediction.')
     st.caption('Month 1 is most recent. Enter six months of statements from the same customer.')
     st.info('Repayment code: -2 or -1 means no delay, 0 means current, and a positive number is months delayed.')
     for month in range(1, 7):
@@ -213,7 +220,7 @@ def show_single(low_threshold):
         sample_file = Path(__file__).parent / 'examples' / 'bank_officer_single.csv'
         sample_column, template_column = st.columns(2)
         with sample_column:
-            st.download_button('Download one-account example', sample_file.read_bytes(),
+            st.download_button('Download one-account example', sample_csv_in_inr(sample_file),
                                sample_file.name, 'text/csv')
         with template_column:
             download_template()
@@ -246,7 +253,7 @@ def clear_customer_search():
 def show_customer_search(low_threshold):
     """Find one exact ID in a session CSV, then score its saved feature row."""
     st.subheader('Search Customer Account')
-    st.caption('Search only the anonymized CSV uploaded in this browser session. CSV money values must use the original TWD scale; results appear in approximate INR. ID is never used for prediction.')
+    st.caption('Search only the anonymized CSV uploaded in this browser session. CSV money values must be in INR. ID is never used for prediction.')
     upload = st.file_uploader('Upload a customer dataset with an ID column', type='csv',
                               key='account_search_upload')
     if upload is not None and st.session_state.get('account_dataset_file') != upload.file_id:
@@ -340,7 +347,7 @@ def download_template():
 def read_upload(upload):
     """Check an uploaded file before it reaches the scoring pipeline."""
     try:
-        data = read_customer_csv(upload)
+        data = read_customer_csv(upload, amounts_in_inr=True)
     except (ValueError, pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as error:
         st.error(f'CSV could not be scored: {error}')
         return None
@@ -439,13 +446,13 @@ def show_batch(low_threshold):
     sample_file = Path(__file__).parent / 'examples' / choices[size]
     sample_column, template_column = st.columns(2)
     with sample_column:
-        st.download_button('Download filled sample CSV', sample_file.read_bytes(),
+        st.download_button('Download filled sample CSV', sample_csv_in_inr(sample_file),
                            sample_file.name, 'text/csv')
     with template_column:
         download_template()
     st.caption(f'The selected file contains {size} from historical UCI records. Download it, then upload it below.')
     upload = st.file_uploader('Upload a CSV with the required six-month columns', type='csv')
-    st.caption('The blank template has every required heading. Enter CSV money values in the original TWD scale. ID helps identify rows but is not used in scoring.')
+    st.caption('The blank template has every required heading. Enter CSV money values in INR. ID helps identify rows but is not used in scoring.')
     if upload is None:
         return
     data = read_upload(upload)
@@ -510,6 +517,7 @@ def display_batch_results(data, low_threshold, file_id):
         show_history(customer.to_dict(), expanded=True)
     show_priority_legend(low_threshold)
     export = data.drop(columns='expected_loss').copy()
+    export[MONEY_COLUMNS] = (export[MONEY_COLUMNS] * INR_PER_TWD).round(2)
     export['estimated_loss_inr_approx'] = data['expected_loss'] * INR_PER_TWD
     st.download_button('Download scored CSV', export.to_csv(index=False), 'scored_customers.csv', 'text/csv')
 
