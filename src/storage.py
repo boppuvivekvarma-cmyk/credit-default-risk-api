@@ -4,6 +4,7 @@ Set MYSQL_URL=mysql+pymysql://user:password@host:3306/database.
 The database must exist; this module creates only its two application tables.
 """
 import os
+import ssl
 import tomllib
 from contextlib import contextmanager
 from hashlib import sha256
@@ -54,6 +55,11 @@ def connection():
                        database=setting('MYSQL_DATABASE'))
         if not all(options.values()):
             raise ValueError('Set MYSQL_HOST, MYSQL_USER, MYSQL_PASSWORD and MYSQL_DATABASE.')
+    ca_pem = setting('MYSQL_SSL_CA_PEM')
+    if ca_pem:
+        context = ssl.create_default_context(cadata=ca_pem.replace('\\n', '\n'))
+        context.check_hostname = True
+        options['ssl'] = context
     conn = pymysql.connect(**options,
                            charset='utf8mb4', connect_timeout=5, read_timeout=15,
                            write_timeout=15, autocommit=False)
