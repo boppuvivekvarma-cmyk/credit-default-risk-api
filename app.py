@@ -605,8 +605,37 @@ def show_prediction_history():
         st.rerun()
 
 
+ASSISTANT_EXAMPLES = [
+    'Why might an account be high risk?',
+    'What does the default percentage mean?',
+    'Which account details affect the estimate?',
+    'What is the difference between routine, manual, and priority review?',
+    'How do repayment delays affect the estimate?',
+    'Why should I check the six-month history?',
+    'What if a bill or payment amount is wrong?',
+    'Why is portfolio exposure shown as N/A?',
+    'How can someone improve financial readiness?',
+    'Is this an official credit score or lending decision?',
+]
+
+
+ASSISTANT_ANSWERS = {
+    ASSISTANT_EXAMPLES[1]: 'It is the model’s estimated chance that an account will default in the next month, based on the supplied historical inputs. For example, 20% means an estimate of about 20 out of 100 similar cases, not a certain outcome for this customer. Review it alongside the source record.',
+    ASSISTANT_EXAMPLES[2]: 'The saved model uses credit limit and six months of repayment status, bill amounts, and payments. It also calculates summaries from those fields. Customer ID, sex, age, marriage and education are not model inputs. Check the six-month history on Review one account for the actual values supplied.',
+    ASSISTANT_EXAMPLES[3]: 'Routine is below the adjustable lower cutoff; manual is between that cutoff and the saved cost-based cutoff; priority is at or above the saved cutoff. These labels order officer review. None approves or rejects credit.',
+    ASSISTANT_EXAMPLES[4]: 'Recorded repayment delays are model inputs and may raise an estimate. The effect for one account depends on its other inputs. Review one account shows model-specific points to check; they are associations in the model, not proof of cause.',
+    ASSISTANT_EXAMPLES[5]: 'Check the six months of repayment codes, bills and payments against the uploaded source. An incorrect or missing value can change the estimate. Month 1 is the most recent. Payment dates are unavailable, so bill and paid amounts alone cannot prove lateness.',
+    ASSISTANT_EXAMPLES[6]: 'Correct the source CSV or manual entry, then run the analysis again. The new score replaces that account’s latest dashboard summary. Explicitly saved history keeps earlier estimates for comparison; the model never changes bank records.',
+    ASSISTANT_EXAMPLES[7]: 'The uploaded data has a credit limit and monthly statement bills, but no verified outstanding loan balance. Neither a credit limit nor a bill is a reliable portfolio-exposure figure, so the dashboard shows N/A.',
+    ASSISTANT_EXAMPLES[8]: 'General steps are to pay bills on time, keep balances manageable relative to available credit, and check credit reports for errors. This app does not calculate an official credit score or guarantee that these steps change its estimate.',
+    ASSISTANT_EXAMPLES[9]: 'No. This is a historical-data risk estimate and review-priority aid. It is not an official credit score, an approval, a rejection, or a substitute for an officer’s review.',
+}
+
+
 def assistant_answer(question):
     """Return reviewed, limited guidance without an external AI service."""
+    if question in ASSISTANT_ANSWERS:
+        return ASSISTANT_ANSWERS[question]
     words = question.lower()
     if any(term in words for term in ('why', 'risk', 'reason', 'prediction', 'shap')):
         result = st.session_state.get('last_result')
@@ -626,13 +655,11 @@ def show_assistant():
     """A guided chat over approved explanations, without sending account data away."""
     st.title('Financial guidance assistant')
     st.caption('Guided answers for this demo. The last reviewed account can be summarized in this browser session; no external AI service is connected.')
-    examples = ['Why might an account be high risk?', 'How can someone improve financial readiness?',
-                'What does priority review mean?']
     if 'assistant_messages' not in st.session_state:
         st.session_state.assistant_messages = []
     for message in st.session_state.assistant_messages:
         st.chat_message(message['role']).write(message['content'])
-    chosen = st.selectbox('Example question', [''] + examples)
+    chosen = st.selectbox('Example question', [''] + ASSISTANT_EXAMPLES)
     asked = st.button('Ask this question', disabled=not chosen)
     question = st.chat_input('Ask about risk estimates or general financial readiness')
     if question is None and asked:
