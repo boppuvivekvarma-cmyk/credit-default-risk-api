@@ -24,11 +24,11 @@ INPUT_COLUMNS = [name.lower() + ('_inr' if name in MONEY_COLUMNS else '')
 
 
 def setting(name):
-    """Read server environment first, then a local Git-ignored Streamlit secret."""
+    """Read server environment first, then a local Git-ignored secret."""
     value = os.getenv(name)
     if value:
         return value
-    path = Path(__file__).resolve().parents[1] / '.streamlit' / 'secrets.toml'
+    path = Path(__file__).resolve().parents[1] / '.secrets.toml'
     if path.is_file():
         return tomllib.loads(path.read_text(encoding='utf-8')).get(name)
     return None

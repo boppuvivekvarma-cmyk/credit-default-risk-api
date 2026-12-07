@@ -3,4 +3,4 @@ services:
     runtime: docker
     name: credit-default-risk-app
     plan: free
-    healthCheckPath: /_stcore/health
+    healthCheckPath: /health

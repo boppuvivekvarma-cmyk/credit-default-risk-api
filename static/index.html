@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Credit Risk Review</title><link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar"><div class="brand"><span class="brand-mark">C</span><div><strong>Credit review</strong><small>Operations workspace</small></div></div>
+      <p class="nav-label">WORKSPACE</p><nav id="navigation">
+        <button data-page="overview" class="active">Overview</button><button data-page="single">Review one account</button>
+        <button data-page="batch">Review a file</button><button data-page="policy">Review policy</button>
+        <button data-page="history">Prediction history</button><button data-page="assistant">Guidance assistant</button>
+      </nav><div class="side-note">Educational demonstration<br>Anonymized CSV data only</div></aside>
+    <main><header><div class="eyebrow">CREDIT OPERATIONS</div><div id="top-status">Historical data decision support</div></header>
+      <div class="content"><div id="message" role="alert" hidden></div>
+      <section id="overview" class="page"><h1>Portfolio overview</h1><p class="lede">Monitor analyzed accounts, default estimates and review priorities.</p>
+        <div id="kpis" class="kpis"></div><p class="muted">Counts reflect successfully scored accounts. An account analyzed again replaces its latest summary. Portfolio exposure is unavailable because verified outstanding balances are not in the data.</p>
+        <h2>Portfolio analytics</h2><div class="charts"><article class="panel"><h3>Risk distribution</h3><div id="risk-chart"></div></article><article class="panel"><h3>Predicted defaults</h3><div id="default-chart"></div></article></div>
+        <h2>Recently analyzed accounts</h2><div class="table-wrap"><table><thead><tr><th>Account reference</th><th>Default estimate</th><th>Risk band</th><th>Review priority</th></tr></thead><tbody id="recent-rows"></tbody></table></div>
+        <h2>Choose your task</h2><div class="task-grid"><button data-go="batch"><strong>Review a customer file</strong><span>Upload and prioritize a CSV queue, then download results.</span></button><button data-go="single"><strong>Review one account</strong><span>Search an uploaded file, upload one row, or enter details.</span></button><button data-go="policy"><strong>Review policy</strong><span>Explore assumed costs and threshold tradeoffs.</span></button></div>
+      </section>
+      <section id="single" class="page" hidden><h1>Review one account</h1><p class="lede">Check one anonymized account using its six-month statement history.</p><div class="notice">Use teaching data only. This estimate supports officer review and does not approve or reject credit.</div>
+        <div class="panel"><h2>Search customer account</h2><p class="muted">Search exact IDs in a CSV you select here. Leading zeros are preserved; the ID is never a model input.</p><div class="inline"><input id="search-file" type="file" accept=".csv"><input id="search-id" type="text" placeholder="Exact customer ID"><button id="search-button">Search account</button><button class="secondary" id="search-clear">Clear</button></div><div id="search-matches"></div></div>
+        <div class="panel"><h2>Upload one account</h2><p class="muted">Use a CSV with exactly one row, or download a blank template.</p><div class="inline"><input id="single-file" type="file" accept=".csv"><button id="single-button">Analyze uploaded row</button><a class="button-link secondary" href="/api/template">Blank CSV template</a></div></div>
+        <div class="panel"><h2>Enter six months manually</h2><p class="muted">Enter amounts in INR. Month 1 is the most recent statement. All fields are required.</p><form id="manual-form"><label>Credit limit (INR)<input name="LIMIT_BAL" type="number" min="1" step="0.01" required></label><div class="month-head"><span>Month</span><span>Repayment status</span><span>Bill (INR)</span><span>Paid (INR)</span></div><div id="months"></div><button type="submit">Calculate review estimate</button></form></div>
+        <div id="single-result" hidden></div>
+      </section>
+      <section id="batch" class="page" hidden><h1>Review a customer file</h1><p class="lede">Upload an anonymized CSV to score a queue of accounts.</p><div class="notice">Credit limits and monthly amounts are in INR. The original uploaded file is not stored.</div>
+        <div class="panel"><h2>Practice file</h2><div class="inline"><label>Number of accounts <input id="sample-count" type="number" min="1" max="500" value="30"></label><button id="sample-button" class="secondary">Download practice CSV</button><a class="button-link secondary" href="/api/template">Blank template</a></div></div>
+        <div class="panel"><h2>Upload and score</h2><div class="inline"><input id="batch-file" type="file" accept=".csv"><label>Manual review capacity <input id="capacity" type="number" min="0" placeholder="Optional"></label><button id="batch-button">Review file</button></div></div>
+        <div id="batch-results" hidden></div>
+      </section>
+      <section id="policy" class="page" hidden><h1>Review policy</h1><p class="lede">Explore hypothetical error costs on saved validation predictions. This does not change the trained model.</p><div class="panel"><div class="form-grid"><label>False alarm cost (units)<input id="cost-fp" type="number" min="0"></label><label>Missed default cost (units)<input id="cost-fn" type="number" min="0"></label><label>Review threshold <input id="chosen-threshold" type="range" min="0" max="1" step="0.01"><output id="threshold-label"></output></label></div><button id="policy-button">Update analysis</button></div><div id="policy-results"></div></section>
+      <section id="history" class="page" hidden><h1>Prediction history</h1><p class="lede">Results explicitly saved for comparison. Latest dashboard scores are stored separately.</p><input id="history-search" placeholder="Search account reference or source"><div class="table-wrap"><table><thead><tr><th>Saved</th><th>Source</th><th>Account reference</th><th>Default estimate</th><th>Priority</th></tr></thead><tbody id="history-rows"></tbody></table></div><button id="history-download" class="secondary">Download history CSV</button></section>
+      <section id="assistant" class="page" hidden><h1>Guidance assistant</h1><p class="lede">Approved explanations for this demonstration. No external AI service is connected.</p><div class="panel"><label>Choose a question<select id="question"><option value="">Choose a question</option></select></label><button id="ask-button">Ask</button><div id="answer" class="answer"></div></div></section>
+      <footer>Historical-data decision support · Assumed costs are illustrative · Every lending decision requires human review.</footer></div>
+    </main>
+  </div>
+</body></html>
