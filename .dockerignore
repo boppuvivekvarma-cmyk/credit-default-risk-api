@@ -1,10 +1,9 @@
 *
 !Dockerfile
 !requirements.txt
-!app.py
-!.streamlit
-!.streamlit/config.toml
-!.streamlit/style.css
+!main.py
+!static
+!static/**
 !examples
 !examples/bank_officer_upload.csv
 !examples/bank_officer_single.csv
