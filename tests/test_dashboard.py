@@ -12,6 +12,7 @@ from src.cost import score_batch
 from src.dashboard import add_predictions, dashboard_counts, dashboard_frame
 from src.data_prep import read_customer_csv
 from src.settings import MODEL_FILE
+from src import storage
 
 
 def test_batch_and_single_account_share_one_collection():
@@ -42,7 +43,8 @@ def test_missing_id_uses_input_values_and_never_exposes_raw_id():
     assert all(not key.startswith('id:') for key in records)
 
 
-def test_overview_empty_and_populated_render():
+def test_overview_empty_and_populated_render(monkeypatch):
+    monkeypatch.setattr(storage, 'configured', lambda: False)
     app = AppTest.from_file(Path(__file__).resolve().parents[1] / 'app.py', default_timeout=60).run()
     assert app.sidebar.radio[0].value == 'Overview Dashboard'
     assert not app.exception
@@ -68,7 +70,8 @@ def test_invalid_uploads_cannot_enter_dashboard():
     assert dashboard_counts({})['total'] == 0
 
 
-def test_manual_repayment_choices_are_plain_language():
+def test_manual_repayment_choices_are_plain_language(monkeypatch):
+    monkeypatch.setattr(storage, 'configured', lambda: False)
     app = AppTest.from_file(Path(__file__).resolve().parents[1] / 'app.py', default_timeout=60).run()
     app.sidebar.radio[0].set_value('Review one account').run()
     app.radio[0].set_value('Enter details manually').run()

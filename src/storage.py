@@ -64,9 +64,17 @@ def connection():
         if not all(options.values()):
             raise ValueError('Set MYSQL_HOST, MYSQL_USER, MYSQL_PASSWORD and MYSQL_DATABASE.')
     ca_pem = setting('MYSQL_SSL_CA_PEM')
-    if ca_pem:
-        context = ssl.create_default_context(cadata=ca_pem.replace('\\n', '\n'))
-        context.check_hostname = True
+    ca_file = setting('MYSQL_SSL_CA_FILE')
+    if ca_pem or ca_file:
+        context = ssl.create_default_context(
+            cadata=ca_pem.replace('\\n', '\n') if ca_pem else None,
+            cafile=ca_file if ca_file else None)
+        # FreeDB's MySQL CA omits the authority key identifier on Python 3.14.
+        context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        # FreeDB's server certificate lacks sql.freedb.tech in its names.
+        # Keep CA chain verification; relax hostname matching only when explicit.
+        if setting('MYSQL_SSL_VERIFY_HOSTNAME') == 'false':
+            context.check_hostname = False
         options['ssl'] = context
     conn = pymysql.connect(**options,
                            charset='utf8mb4', connect_timeout=5, read_timeout=15,
