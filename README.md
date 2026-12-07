@@ -25,7 +25,7 @@ Open `http://127.0.0.1:8000/` for the employee app or `http://127.0.0.1:8000/doc
 - `src/storage.py`: optional MySQL persistence for analyzed inputs, latest scores and explicitly saved history.
 - `models/credit_risk.joblib`: trained pipeline and validation metadata.
 - `tests/`: data, cost, dashboard/API and storage checks.
-- `Dockerfile`, `render.yaml`: Render deployment.
+- `render.yaml`, `.python-version`: native Python deployment on Render.
 
 ## Workflow
 
