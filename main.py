@@ -158,7 +158,7 @@ def config():
 @app.get('/api/overview')
 def overview():
     records = storage.load_accounts() if storage.configured() else memory_accounts
-    rows = sorted(records.values(), key=lambda item: item['analyzed_at'], reverse=True)
+    rows = sorted(records.values(), key=lambda item: item['default_probability'], reverse=True)
     return {'counts': dashboard_counts(records), 'recent': rows[:10],
             'risk_distribution': {risk: sum(row['risk_category'] == risk for row in rows)
                                   for risk in ('Low risk', 'Medium risk', 'High risk')},

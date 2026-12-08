@@ -60,6 +60,26 @@ def test_overview_empty_and_populated_render(monkeypatch):
     main.memory_accounts = {}
 
 
+def test_overview_lists_highest_default_estimates_first(monkeypatch):
+    monkeypatch.setattr(storage, 'configured', lambda: False)
+    import main
+    main.memory_accounts = {
+        name: {'account': name, 'default_probability': probability,
+               'risk_category': 'High risk', 'review_priority': 'Priority review',
+               'prediction': 'Default flagged', 'analyzed_at': timestamp}
+        for name, probability, timestamp in [
+            ('older-high', .8, '2026-12-01'),
+            ('newer-low', .1, '2026-12-08'),
+            ('middle', .4, '2026-12-04'),
+        ]
+    }
+    try:
+        rows = TestClient(app).get('/api/overview').json()['recent']
+        assert [row['account'] for row in rows] == ['older-high', 'middle', 'newer-low']
+    finally:
+        main.memory_accounts = {}
+
+
 def test_invalid_uploads_cannot_enter_dashboard():
     sample = read_customer_csv('examples/bank_officer_small.csv').head(1)
     for broken in (sample.drop(columns='PAY_1'),
