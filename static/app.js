@@ -236,11 +236,13 @@ async function runBatch() {
   if (cap !== "") url += "&manual_capacity=" + encodeURIComponent(cap);
   try {
     const result = await api(url, { method: "POST", body: form });
-    state.batch = result.rows;
+    state.batch = result.rows.sort(
+      (a, b) => b.default_probability - a.default_probability || a.csv_row - b.csv_row,
+    );
     const s = result.summary;
     $("batch-results").hidden = false;
     $("batch-results").innerHTML =
-      `<div class="panel"><h2>File summary</h2><div class="metrics"><div>Accounts<strong>${s.total.toLocaleString()}</strong></div><div>Priority reviews<strong>${s.priority.toLocaleString()}</strong></div><div>Average default estimate<strong>${percent(s.average_probability)}</strong></div></div><p class="muted">Approximate expected loss: ${money(s.estimated_loss_inr_approx)}. Assumes credit limit as exposure and 60% loss given default.</p><label>Review priority<select id="queue-filter"><option>All</option><option>Priority review</option><option>Manual review</option><option>Routine review</option></select></label><label>Find exact ID or CSV row<input id="queue-search" placeholder="Optional"></label><div class="table-wrap"><table><thead><tr><th>CSV row</th><th>Customer ID</th><th>Review priority</th><th>Default estimate</th><th>Approx. expected loss</th><th></th></tr></thead><tbody id="queue-rows"></tbody></table></div><button id="download-scored">Download scored CSV</button> <button id="save-batch-history" class="secondary">Save results to history</button></div><div id="batch-detail"></div>`;
+      `<div class="panel"><h2>File summary</h2><div class="metrics"><div>Accounts<strong>${s.total.toLocaleString()}</strong></div><div>Priority reviews<strong>${s.priority.toLocaleString()}</strong></div><div>Average default estimate<strong>${percent(s.average_probability)}</strong></div></div><p class="muted">Approximate expected loss: ${money(s.estimated_loss_inr_approx)}. Assumes credit limit as exposure and 60% loss given default.</p><p class="muted">Results are sorted by default estimate, highest percentage first. The scored CSV uses the same order.</p><label>Review priority<select id="queue-filter"><option>All</option><option>Priority review</option><option>Manual review</option><option>Routine review</option></select></label><label>Find exact ID or CSV row<input id="queue-search" placeholder="Optional"></label><div class="table-wrap"><table><thead><tr><th>CSV row</th><th>Customer ID</th><th>Review priority</th><th>Default estimate</th><th>Approx. expected loss</th><th></th></tr></thead><tbody id="queue-rows"></tbody></table></div><button id="download-scored">Download scored CSV</button> <button id="save-batch-history" class="secondary">Save results to history</button></div><div id="batch-detail"></div>`;
     $("queue-filter").onchange = renderQueue;
     $("queue-search").oninput = renderQueue;
     $("download-scored").onclick = downloadScored;
@@ -274,8 +276,7 @@ function renderQueue() {
         (!query ||
           String(row.ID ?? "") === query ||
           String(row.csv_row) === query),
-    )
-    .sort((a, b) => b.estimated_loss_inr_approx - a.estimated_loss_inr_approx);
+    );
   $("queue-rows").innerHTML =
     rows
       .slice(0, 500)
