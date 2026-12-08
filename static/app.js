@@ -8,6 +8,8 @@ const money = (value) =>
     ? "N/A"
     : "₹" + Math.round(Number(value)).toLocaleString("en-IN");
 const percent = (value) => (Number(value) * 100).toFixed(1) + "%";
+const thresholdText = (value, decimals = 2) =>
+  `${Number(value).toFixed(decimals)} (${percent(value)})`;
 const escapeHtml = (value) =>
   String(value ?? "").replace(
     /[&<>"']/g,
@@ -140,7 +142,7 @@ async function analyze(account, source, presaved = null) {
       ? `<h3>Points to check</h3><ul>${result.reasons.map((r) => `<li>${escapeHtml(r.text)} — ${r.impact >= 0 ? "raised" : "lowered"} the estimate by ${(Math.abs(r.impact) * 100).toFixed(1)} percentage points</li>`).join("")}</ul>`
       : '<p class="muted">Individual model attributions are unavailable for this account.</p>';
     $("single-result").innerHTML =
-      `<article class="panel"><div class="result-head"><div><h2>Review summary</h2><p class="muted">Estimated chance of default next month</p></div>${badge(result.review_priority)}</div><div class="result-number">${percent(result.default_probability)}</div><div class="meter"><i style="width:${result.default_probability * 100}%"></i></div><p class="muted">${result.risk_band} risk band · ${result.prediction} at the saved ${percent(result.threshold)} review cutoff. This is not a lending decision.</p><div class="metrics"><div>Review priority<strong>${escapeHtml(result.review_priority)}</strong></div><div>Approximate expected loss<strong>${money(result.estimated_loss_inr_approx)}</strong></div><div>Credit limit<strong>${money(result.account.LIMIT_BAL)}</strong></div></div>${result.paid_on_time_scenario != null ? `<p>If the latest repayment were paid on time, the estimate would be ${percent(result.paid_on_time_scenario)}. This is a model scenario, not a promise.</p>` : ""}<p class="muted">SHAP points show model associations, not causes or official lending reasons.</p>${reasons}<h3>Six-month history</h3>${historyTable(result.account)}<button id="save-result">Save result to history</button><button class="secondary" onclick="window.print()">Print or save as PDF</button></article>`;
+      `<article class="panel"><div class="result-head"><div><h2>Review summary</h2><p class="muted">Estimated chance of default next month</p></div>${badge(result.review_priority)}</div><div class="result-number">${percent(result.default_probability)}</div><div class="meter"><i style="width:${result.default_probability * 100}%"></i></div><p class="muted">${result.risk_band} risk band · ${result.prediction} at the saved ${thresholdText(result.threshold)} review cutoff. This is not a lending decision.</p><div class="metrics"><div>Review priority<strong>${escapeHtml(result.review_priority)}</strong></div><div>Approximate expected loss<strong>${money(result.estimated_loss_inr_approx)}</strong></div><div>Credit limit<strong>${money(result.account.LIMIT_BAL)}</strong></div></div>${result.paid_on_time_scenario != null ? `<p>If the latest repayment were paid on time, the estimate would be ${percent(result.paid_on_time_scenario)}. This is a model scenario, not a promise.</p>` : ""}<p class="muted">SHAP points show model associations, not causes or official lending reasons.</p>${reasons}<h3>Six-month history</h3>${historyTable(result.account)}<button id="save-result">Save result to history</button><button class="secondary" onclick="window.print()">Print or save as PDF</button></article>`;
     $("single-result").hidden = false;
     $("save-result").onclick = async () => {
       try {
@@ -335,7 +337,7 @@ async function loadPolicy() {
     const fp = Number($("cost-fp").value),
       fn = Number($("cost-fn").value),
       selected = Number($("chosen-threshold").value);
-    $("threshold-label").value = percent(selected);
+    $("threshold-label").value = thresholdText(selected);
     const result = await api("/api/policy", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -346,7 +348,7 @@ async function loadPolicy() {
       }),
     });
     $("policy-results").innerHTML =
-      `<div class="panel"><h2>Validation result</h2><div class="metrics"><div>Lowest-cost cutoff<strong>${percent(result.optimal_threshold)}</strong></div><div>Missed defaults at selected cutoff<strong>${result.selected.false_negative}</strong></div><div>False alarms at selected cutoff<strong>${result.selected.false_positive}</strong></div></div><p>Estimated business cost at ${percent(selected)}: <strong>${result.selected.total_cost.toLocaleString()} assumed units</strong>.</p><p class="muted">Theoretical break-even: ${result.theoretical_threshold == null ? "N/A" : percent(result.theoretical_threshold)}. This formula assumes calibrated probabilities; the measured minimum uses validation data.</p><h3>Assumed 2 × 2 cost matrix</h3><div class="table-wrap"><table><tr><th>Actual outcome</th><th>Not flagged</th><th>Flagged</th></tr><tr><td>No default</td><td>0</td><td>${fp.toLocaleString()}</td></tr><tr><td>Default</td><td>${fn.toLocaleString()}</td><td>0</td></tr></table></div><h3>Threshold versus cost</h3><canvas id="cost-canvas" width="720" height="230"></canvas><h3>Cost ratio sensitivity</h3><div class="table-wrap"><table><tr><th>Missed-default / false-alarm cost</th><th>Best validation cutoff</th></tr>${result.sensitivity.map((row) => `<tr><td>${row.FN_to_FP_ratio}:1</td><td>${percent(row.best_threshold)}</td></tr>`).join("")}</table></div></div>`;
+      `<div class="panel"><h2>Validation result</h2><div class="metrics"><div>Lowest-cost cutoff<strong>${thresholdText(result.optimal_threshold)}</strong></div><div>Missed defaults at selected cutoff<strong>${result.selected.false_negative}</strong></div><div>False alarms at selected cutoff<strong>${result.selected.false_positive}</strong></div></div><p>Estimated business cost at ${thresholdText(selected)}: <strong>${result.selected.total_cost.toLocaleString()} assumed units</strong>.</p><p class="muted">Theoretical break-even: ${result.theoretical_threshold == null ? "N/A" : thresholdText(result.theoretical_threshold, 4)}. This formula assumes calibrated probabilities; the measured minimum uses validation data.</p><h3>Assumed 2 × 2 cost matrix</h3><div class="table-wrap"><table><tr><th>Actual outcome</th><th>Not flagged</th><th>Flagged</th></tr><tr><td>No default</td><td>0</td><td>${fp.toLocaleString()}</td></tr><tr><td>Default</td><td>${fn.toLocaleString()}</td><td>0</td></tr></table></div><h3>Threshold versus cost</h3><canvas id="cost-canvas" width="720" height="230"></canvas><h3>Cost ratio sensitivity</h3><div class="table-wrap"><table><tr><th>Missed-default / false-alarm cost</th><th>Best validation cutoff</th></tr>${result.sensitivity.map((row) => `<tr><td>${row.FN_to_FP_ratio}:1</td><td>${thresholdText(row.best_threshold)}</td></tr>`).join("")}</table></div></div>`;
     drawCurve(result.curve, result.optimal_threshold, selected);
   } catch (error) {
     notify(error.message, true);
@@ -473,7 +475,7 @@ function bind() {
   };
   $("policy-button").onclick = loadPolicy;
   $("chosen-threshold").oninput = () => {
-    $("threshold-label").value = percent($("chosen-threshold").value);
+    $("threshold-label").value = thresholdText($("chosen-threshold").value);
   };
   $("history-search").oninput = renderHistory;
   $("history-download").onclick = () => {
